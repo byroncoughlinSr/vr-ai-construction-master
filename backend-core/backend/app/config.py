@@ -83,6 +83,53 @@ class Settings(BaseSettings):
     pm_mcp_url: str = "http://127.0.0.1:8765/mcp"
     pm_mcp_timeout_seconds: float = 15.0
 
+    # Dashboard login (auth_service.py). AUTH_SECRET signs the sign-in tokens and the
+    # links in login emails; without it a random one is made at startup, so everyone
+    # is signed out when the backend restarts.
+    auth_secret: Optional[str] = None
+    auth_token_hours: float = 168.0  # a sign-in lasts a week, renewed each time the dashboard opens
+    auth_email_token_minutes: float = 180.0  # how long the link in a login email works
+    # Where the links in login emails point (the dashboard Apache serves).
+    dashboard_url: str = "http://192.168.4.249:8081"
+
+    # Mail server for the login emails. Without SMTP_HOST nothing is sent and the link
+    # is written to the backend log instead. SMTP_SECURE: SSL from the start (port 465);
+    # false uses STARTTLS when the server offers it (port 587).
+    smtp_host: Optional[str] = None
+    smtp_port: int = 465
+    smtp_secure: bool = True
+    smtp_username: Optional[str] = None
+    smtp_password: Optional[str] = None
+    mail_from: Optional[str] = None  # default: SMTP_USERNAME
+
+    # The two login emails, as in SenseCraft: {name}, {email} and {link} are filled in.
+    confirm_account_mail_title: str = "Confirm your VR Construction account"
+    confirm_account_mail_text: str = (
+        "Welcome to VR Construction, {name}!\n\n"
+        "Please confirm your email ({email}) to start planning houses, running their "
+        "construction and walking through them in VR:\n{link}\n\n"
+        "The link works for 3 hours. If you didn't sign up, you can ignore this email."
+    )
+    confirm_account_mail_html: str = (
+        "<p>Welcome to VR Construction, {name}!</p>"
+        "<p>Please confirm your email ({email}) to start planning houses, running their "
+        "construction and walking through them in VR by clicking <a href=\"{link}\">here</a>.</p>"
+        "<p>The link works for 3 hours. If you didn't sign up, you can ignore this email.</p>"
+    )
+    reset_password_mail_title: str = "Reset your VR Construction password"
+    reset_password_mail_text: str = (
+        "Hi {name},\n\n"
+        "Someone asked to reset the password of your VR Construction dashboard account ({email}). "
+        "Choose a new password by visiting this link:\n{link}\n\n"
+        "The link works for 3 hours. If it wasn't you, you can ignore this email."
+    )
+    reset_password_mail_html: str = (
+        "<p>Hi {name},</p>"
+        "<p>Someone asked to reset the password of your VR Construction dashboard account ({email}). "
+        "Choose a new password by clicking <a href=\"{link}\">here</a>.</p>"
+        "<p>The link works for 3 hours. If it wasn't you, you can ignore this email.</p>"
+    )
+
     class Config:
         env_file = ".env"
         case_sensitive = False

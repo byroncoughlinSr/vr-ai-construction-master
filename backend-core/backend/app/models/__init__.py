@@ -10,9 +10,10 @@ from .resources import LaborResource, Equipment, LaborAssignment, EquipmentAssig
 from .documents import Document, DocumentComment
 from .crm import Client, ClientActivity
 from .punch_list import PunchItem
+from .user import User
 
 __all__ = [
     "Project", "Design", "DesignElement", "Material", "MaterialCategory", "AIGeneration", "FloorPlan", "PlantModel", "KitchenStyle",
     "LaborResource", "Equipment", "LaborAssignment", "EquipmentAssignment", "Document", "DocumentComment",
-    "Client", "ClientActivity", "PunchItem",
+    "Client", "ClientActivity", "PunchItem", "User",
 ]

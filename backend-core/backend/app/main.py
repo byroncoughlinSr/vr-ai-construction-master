@@ -31,6 +31,7 @@ from .api.v1.project_controls import router as project_controls_router
 from .api.v1.resources import router as resources_router
 from .api.v1.crm import router as crm_router
 from .api.v1.assistant import router as assistant_router
+from .api.v1.auth import router as auth_router
 
 # Configure structured logging
 setup_logging(
@@ -126,6 +127,12 @@ app.mount("/uploads", StaticFiles(directory=settings.uploads_dir), name="uploads
 app.mount("/plant_models", StaticFiles(directory=settings.plant_models_dir), name="plant_models")
 
 # Include API routers
+app.include_router(
+    auth_router,
+    prefix="/api/v1/auth",
+    tags=["Dashboard Login"]
+)
+
 app.include_router(
     ai_image_router,
     prefix="/api/v1/image",

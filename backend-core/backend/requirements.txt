@@ -17,6 +17,10 @@ python-dotenv==1.0.0
 python-multipart==0.0.6
 aiofiles==23.2.1
 
+# Dashboard login (auth_service.py)
+bcrypt==5.0.0
+PyJWT==2.15.1
+
 # Image Processing
 pillow==10.2.0
 numpy==1.26.3

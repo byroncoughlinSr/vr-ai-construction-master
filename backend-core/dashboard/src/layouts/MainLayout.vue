@@ -314,12 +314,9 @@ watch(() => route.path, () => {
   if (projects.currentProjectId) refreshOverview()
 })
 
-const logout = async () => {
-  try {
-    await auth.logout()
-  } finally {
-    router.push('/login')
-  }
+const logout = () => {
+  auth.logout()
+  router.push('/signin')
 }
 
 onMounted(async () => {
@@ -333,7 +330,7 @@ onMounted(async () => {
 })
 
 watch(() => auth.isAuthenticated, isAuthenticated => {
-  if (!isAuthenticated && !devMode) router.push('/login')
+  if (!isAuthenticated && !devMode) router.push('/signin')
 })
 </script>
 

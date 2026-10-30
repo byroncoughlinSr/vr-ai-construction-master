@@ -187,23 +187,13 @@ export interface ResourceAllocation {
 // User and Authentication Types
 export interface User {
   id: number
-  username: string
+  name: string
   email: string
-  first_name: string
-  last_name: string
-  role: 'admin' | 'manager' | 'worker' | 'client'
-  permissions: string[]
-  is_active: boolean
-  last_login?: string
-  created_at: string
-  updated_at: string
-}
-
-export interface AuthTokens {
-  access_token: string
-  refresh_token: string
-  token_type: string
-  expires_in: number
+  handle: string
+  permissions: string[]   // ["admin"] for the first account
+  confirmed: boolean
+  last_login: string | null
+  created_at: string | null
 }
 
 // WebSocket Message Types

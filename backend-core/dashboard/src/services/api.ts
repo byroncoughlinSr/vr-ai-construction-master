@@ -1,6 +1,9 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios'
 import type { PaginatedResponse } from 'src/types/models'
 
+// The login pages (router/index.ts), where a 401 is a wrong password, not a lapsed sign-in.
+export const AUTH_PAGES = ['/signin', '/register', '/confirm', '/confirmPassword', '/reset_pass']
+
 export interface ApiClientConfig {
   baseURL: string
   timeout: number
@@ -54,14 +57,15 @@ export class ApiClient {
           data: error.response?.data
         })
         
-        if (error.response?.status === 401) {
-          // Handle unauthorized access
-          localStorage.removeItem('auth_token')
-          localStorage.removeItem('refresh_token')
-          // Only redirect to login if we're not already there
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login'
+        // A sign-in that ran out: back to the sign-in page (a wrong password on the
+        // login pages themselves is theirs to show).
+        if (error.response?.status === 401 && !AUTH_PAGES.includes(window.location.pathname)) {
+          try {
+            localStorage.removeItem('auth_token')
+          } catch {
+            // nothing stored
           }
+          window.location.href = '/signin'
         }
         return Promise.reject(error)
       }

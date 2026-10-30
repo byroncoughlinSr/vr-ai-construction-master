@@ -415,6 +415,25 @@ only auto furniture) goes to `geometry.notes`. Headset side: `FurnitureBuilder.k
   CPI/SPI/EAC mean because models misread the signs. Copilot `actions` are filtered by `clean_actions` to ones
   that point at real phases/clients; the dashboard asks before running one. Tests replace `complete_json`.
 
+### Dashboard login (backend `services/auth_service.py`, `api/v1/auth.py`, table `users`)
+Copied from SenseCraft (`/development/sensecraft`, `sc-client` pages + `members_functions.sql`), in FastAPI instead of
+PostgREST. `POST /auth/register {name, email, handle, password}` → the account waits unconfirmed and gets a confirmation
+email; the **first account is the admin** (`permissions: ["admin"]`) and is confirmed at once, no email.
+`POST /auth/signin` → `{token, user}` (403 `invalid confirmed / ...` until confirmed). `POST /auth/send-login-email` sends
+SenseCraft's login email: a confirmation link (`/confirm?token=`) to an unconfirmed account, a password reset link
+(`/reset_pass?token=`) to a confirmed one, at most one a minute (429 `too soon`), "sent" for unknown addresses too.
+`POST /auth/renew {token}` swaps any valid token, an email link's included, for a fresh sign-in and confirms the account;
+`GET`/`PATCH /auth/me` (`Authorization: Bearer`). Tokens are HS256 JWTs signed with `AUTH_SECRET` (in `.env`; without it
+a random one per process): `AUTH_TOKEN_HOURS` (168) for a sign-in, `AUTH_EMAIL_TOKEN_MINUTES` (180) for a link. Passwords
+are bcrypt. Mail goes through `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_USERNAME`/`SMTP_PASSWORD`/`MAIL_FROM`; with no
+`SMTP_HOST` the link is written to `backend.log` (`📧 No SMTP_HOST`). The two emails' title/text/html are settings
+(`confirm_account_mail_*`, `reset_password_mail_*`, `{name}` `{email}` `{link}`); links point at `DASHBOARD_URL`.
+Only the dashboard asks for a login — the API itself stays open, since the headset calls it without one.
+Dashboard: `stores/auth.ts` (token in localStorage `auth_token`, renewed once per page load by `ensureLoginUser`), pages
+`/signin`, `/register`, `/confirm`, `/confirmPassword`, `/reset_pass` in `AuthLayout` (`meta.public`), a `router.beforeEach`
+guard for the rest; `services/api.ts` sends the token and sends a 401 back to `/signin` (not on the login pages).
+`VITE_DEV_MODE=true` (`.env`, the Vite dev server) skips the login; `.env.production` sets it false for Apache's build.
+
 ### Dashboard — Vue 3 + Quasar + Pinia (`backend-core/dashboard`)
 Project-management and CRM UI around the floor plan. Vite + TypeScript (`npm run build` runs `vue-tsc`
 first, so type errors fail the build). Everything comes from the API — no seeded or localStorage data
