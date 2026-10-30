@@ -28,10 +28,13 @@ import com.meta.spatial.core.SystemBase
 import com.meta.spatial.core.Vector3
 import com.meta.spatial.okhttp3.OkHttpAssetFetcher
 import com.meta.spatial.runtime.ButtonBits
+import com.meta.spatial.runtime.MicrogestureBits
 import com.meta.spatial.runtime.NetworkedAssetLoader
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.AvatarAttachment
 import com.meta.spatial.toolkit.Controller
+import com.meta.spatial.toolkit.Microgestures
+import com.meta.spatial.toolkit.MicrogesturesSystem
 import com.meta.spatial.toolkit.Followable
 import com.meta.spatial.toolkit.FollowableType
 import com.meta.spatial.toolkit.Grabbable
@@ -155,6 +158,11 @@ class ImmersiveActivity : AppSystemActivity() {
     private var houseGenerator: HouseGenerator? = null
 
     private var locomotionEnabled = false
+    /**
+     * Tracked hands are in use, not controllers: the panels name the hand gestures
+     * (``hint``). Set by the input system from whichever pair is active.
+     */
+    @Volatile private var usingHands = false
     private var xrayEnabled = false
     private var roomLabelsVisible = false
     private val roomLabelEntities = mutableListOf<Entity>()
@@ -187,6 +195,11 @@ class ImmersiveActivity : AppSystemActivity() {
         // Left-stick walking speed (m/s): a brisk walk, enough to get round a large
         // house to the back yard (the house is at its real size, HouseGenerator.SCALE).
         private const val WALK_SPEED = 1.5f
+        // Hands: a left pinch held this long (ms) records a change instead of teleporting.
+        private const val HAND_HOLD_MS = 400L
+        // Hands: a left thumb swipe turns this far (degrees) or steps this far ahead (m).
+        private const val HAND_TURN_DEG = 45f
+        private const val HAND_STEP_M = 1.0f
         // Right-trigger teleport: furthest point on the ground that can be aimed at (m).
         private const val TELEPORT_RANGE = 40f
         // How far a controller ray looks for a panel before treating a trigger/grip
@@ -365,7 +378,7 @@ class ImmersiveActivity : AppSystemActivity() {
             PHASE_REFINE -> "the change to the floor plan"
             else -> "how the house should look"
         }
-        val button = if (phase == PHASE_REFINE) "the grip" else "A"
+        val button = if (phase == PHASE_REFINE) hint("the grip", "a left-hand pinch") else hint("A", "a right-hand pinch")
         val step = if (phase == PHASE_REFINE) "Change the floor plan" else "Step $phase of 2"
         val html = """
             <!DOCTYPE html><html>
@@ -435,7 +448,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:26px;color:#EF5350;margin-bottom:12px;">⚠️ Generation failed</p>
               <p style="font-size:16px;color:#AAAAAA;text-align:center;margin-bottom:20px;">$safe</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and speak to try again.
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and speak to try again.
               </p>
             </body></html>
         """.trimIndent()
@@ -605,8 +618,8 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:26px;padding:16px;background:#2A2A4E;border-radius:8px;
                         width:100%;text-align:center;box-sizing:border-box;margin-bottom:20px;">$safe</p>
               <p style="color:#64B5F6;font-size:16px;margin-bottom:24px;text-align:center;">
-                <strong style="color:white;">Button A</strong> to confirm •
-                <strong style="color:white;">Button B</strong> to retry
+                <strong style="color:white;">${hint("Button A", "Pinch (right hand)")}</strong> to confirm •
+                <strong style="color:white;">${hint("Button B", "Tap your right thumb")}</strong> to retry
               </p>
               <div style="display:flex;gap:16px;width:100%;">
                 <button onclick="try { Android.retry(); } catch(e) { console.log('Retry error: ' + e); }"
@@ -634,7 +647,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:28px;color:#64B5F6;margin-bottom:16px;">🏗️ Construction Quest</p>
               <p style="font-size:14px;color:#64B5F6;margin:0 0 8px;">Step 1 of 2 — Floor Plan</p>
               <p style="font-size:20px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and describe the floor plan —
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and describe the floor plan —
                 rooms, layout, size.
               </p>
             </body></html>
@@ -779,8 +792,10 @@ class ImmersiveActivity : AppSystemActivity() {
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val details = buildList {
             currentFloorPlanVersion?.let { add("Floor plan v$it") }
-            if (currentProjectId != null) add("Hold grip to change the house or yard")
-            add("Left trigger returns here")
+            if (currentProjectId != null) {
+                add(hint("Hold grip to change the house or yard", "Hold a left pinch to change the house or yard"))
+            }
+            add(hint("Left trigger returns here", "Swipe your left thumb back to return here"))
         }.joinToString(" • ")
         val html = """
             <!DOCTYPE html><html>
@@ -968,8 +983,8 @@ class ImmersiveActivity : AppSystemActivity() {
                   <p style="font-size:24px;color:#FFB74D;margin-bottom:12px;">⚠️ Changed, but some of it didn't fit</p>
                   <ul style="font-size:18px;color:#DDDDDD;margin:0 0 16px;">$items</ul>
                   <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                    Hold the <strong style="color:white;">grip</strong> to try it another way, or
-                    <strong style="color:white;">A</strong> to describe the look.
+                    Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> to try it another way, or
+                    <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> to describe the look.
                   </p>
                 </body></html>
             """.trimIndent(), "text/html", "UTF-8", null)
@@ -983,8 +998,8 @@ class ImmersiveActivity : AppSystemActivity() {
                          align-items:center;justify-content:center;height:100vh;box-sizing:border-box;">
               <p style="font-size:24px;color:#EF5350;margin-bottom:12px;">⚠️ $safe</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                The house is unchanged. Hold the <strong style="color:white;">grip</strong> to try
-                another change, or <strong style="color:white;">A</strong> to describe the look.
+                The house is unchanged. Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> to try
+                another change, or <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> to describe the look.
               </p>
             </body></html>
         """.trimIndent()
@@ -1180,10 +1195,12 @@ class ImmersiveActivity : AppSystemActivity() {
         val note = if (gripNote) {
             "<p style=\"font-size:20px;color:#FFB74D;text-align:center;margin-top:24px;\">" +
                 "✋ Changes to the house or yard can be made once the picture is ready.<br>" +
-                "Accept it (A) or press B, then hold the right grip.</p>"
+                hint("Accept it (A) or press B, then hold the right grip.</p>",
+                    "Accept it (pinch) or tap your right thumb, then hold a left pinch.</p>")
         } else {
             "<p style=\"font-size:16px;color:#888888;text-align:center;margin-top:24px;\">" +
-                "Want to change the house or yard? Hold the right grip after the picture is ready.</p>"
+                "Want to change the house or yard? " +
+                hint("Hold the right grip", "Hold a left pinch") + " after the picture is ready.</p>"
         }
         val html = """
             <!DOCTYPE html><html>
@@ -1283,6 +1300,28 @@ class ImmersiveActivity : AppSystemActivity() {
         val x = origin.x + (fx * ahead - fz * side) * step
         val z = origin.z + (fz * ahead + fx * side) * step
         // Up or down a step when walking between the floors and the yard, and up the stairs.
+        val floor = houseGenerator?.floorLevelAt(x, z, origin.y - eyeLift) ?: 0f
+        scene.setViewOrigin(x, floor + eyeLift, z, scene.getViewSceneRotation())
+    }
+
+    /** The words for a control on the panels: the button, or the hand gesture with hands. */
+    private fun hint(controller: String, hands: String): String = if (usingHands) hands else controller
+
+    /** Turn the player on the spot by [degrees] (a hand thumb swipe; the right stick snaps). */
+    private fun snapTurn(degrees: Float) {
+        val o = scene.getViewOrigin()
+        scene.setViewOrigin(o.x, o.y, o.z, scene.getViewSceneRotation() + degrees)
+        Log.i(TAG, "↪️ Turned ${degrees.toInt()}°")
+    }
+
+    /** Step [metres] toward where the head faces, onto the floor there (a hand thumb swipe). */
+    private fun stepAhead(metres: Float) {
+        val look = scene.getViewerPose().forward()
+        val len = Math.sqrt((look.x * look.x + look.z * look.z).toDouble()).toFloat()
+        if (len < 1e-3f) return
+        val origin = scene.getViewOrigin()
+        val x = origin.x + look.x / len * metres
+        val z = origin.z + look.z / len * metres
         val floor = houseGenerator?.floorLevelAt(x, z, origin.y - eyeLift) ?: 0f
         scene.setViewOrigin(x, floor + eyeLift, z, scene.getViewSceneRotation())
     }
@@ -1484,7 +1523,7 @@ class ImmersiveActivity : AppSystemActivity() {
     private fun loadPrompt2Html(wv: WebView) {
         val refineHint = if (currentProjectId != null) """
               <p style="font-size:15px;color:#888;text-align:center;margin-top:14px;">
-                Want changes? Hold the <strong style="color:white;">grip</strong> and say
+                Want changes? Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> and say
                 what to change — "make the kitchen bigger", "tile roof and beige stucco",
                 "palm trees by the front door".
               </p>""" else ""
@@ -1496,7 +1535,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:14px;color:#64B5F6;margin:0 0 4px;">Step 2 of 2</p>
               <p style="font-size:24px;color:#64B5F6;margin-bottom:16px;">🎨 House Look</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and describe how the house
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and describe how the house
                 should look — style, materials, colours.
               </p>
               $refineHint
@@ -1588,7 +1627,14 @@ class ImmersiveActivity : AppSystemActivity() {
             }
 
             voiceController = VoiceController()
-            systemManager.registerSystem(ConstructionInputSystem())
+            val inputSystem = ConstructionInputSystem()
+            systemManager.registerSystem(inputSystem)
+            // Thumb gestures (tap, swipe along the index finger) with tracked hands. The
+            // runtime fills a local entity's Microgestures component; the system reports changes.
+            Entity.create().setComponent(Microgestures())
+            val microgestures = MicrogesturesSystem()
+            systemManager.registerSystem(microgestures)
+            microgestures.addListener { gesture, started -> if (started) inputSystem.onThumbGesture(gesture) }
 
             broadcastReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
@@ -1813,6 +1859,90 @@ class ImmersiveActivity : AppSystemActivity() {
         /** The "changes wait for the picture" note is up for this rendering. */
         private var gripBusyNoticeShown = false
 
+        // Tracked hands stand in for the controllers (handButtons):
+        //   right pinch = A (hold to speak, pinch to confirm / accept), right thumb tap = B
+        //   (retry / edit; never clears the house); left pinch = teleport where the left hand
+        //   points, or held (HAND_HOLD_MS) in a saved house = the grip (speak a change);
+        //   left thumb swipes turn (left / right), step ahead (forward), go back to the
+        //   panels (back); left thumb tap = x-ray. Panels and furniture are pinched / grabbed
+        //   through the SDK as with controllers.
+        private var thumbGestures = 0  // MicrogestureBits since the last frame
+        private var leftPinchDown = false
+        private var rightPinchDown = false
+        /** This right pinch pressed a panel's button (Confirm, Retry, Accept…): not also A. */
+        private var rightPinchOnPanel = false
+        private var leftPinchStart = 0L
+        private var leftPinchOnPanel = false
+        /** A left pinch held long enough: recording a change, as the right grip would. */
+        private var handGrip = false
+
+        /** A thumb gesture began (MicrogesturesSystem listener, on the systems' thread). */
+        fun onThumbGesture(gesture: Int) {
+            Log.d(TAG, "👍 Thumb gesture 0x${Integer.toHexString(gesture)}")
+            thumbGestures = thumbGestures or gesture
+        }
+
+        /** Takes [bits] out of the pending thumb gestures: true when any of them happened. */
+        private fun thumb(bits: Int): Boolean {
+            val hit = thumbGestures and bits != 0
+            thumbGestures = thumbGestures and bits.inv()
+            return hit
+        }
+
+        /**
+         * A tracked hand's state as controller buttons, so the rest of the input code
+         * runs unchanged. A pinch reports as A / X (and on some runtimes the trigger);
+         * what is not a button here (teleport, turning, stepping) is done directly.
+         */
+        private fun handButtons(hand: Int, raw: Long, pose: Pose): Long {
+            val now = System.currentTimeMillis()
+            val g = MicrogestureBits
+            if (hand == HAND_RIGHT) {
+                val pinch = raw and (BUTTON_A or TRIGGER_R) != 0L
+                if (pinch && !rightPinchDown) {
+                    val choosing = voiceState == VoiceState.CONFIRMING_TEXT1 ||
+                        voiceState == VoiceState.CONFIRMING_TEXT2 ||
+                        voiceState == VoiceState.CONFIRMING_REFINE ||
+                        voiceState == VoiceState.REVIEWING_IMAGE
+                    rightPinchOnPanel = choosing && pointingAtPanel(pose)
+                }
+                rightPinchDown = pinch
+                var out = 0L
+                if (pinch && !rightPinchOnPanel) out = out or BUTTON_A
+                if (thumb(g.RightMicrogestureTapThumb)) out = out or BUTTON_B
+                if (handGrip) out = out or GRIP_R
+                thumb(g.RightMicrogestures)  // the right swipes do nothing yet
+                return out
+            }
+            val pinch = raw and (BUTTON_X or TRIGGER_L) != 0L
+            if (pinch && !leftPinchDown) {
+                leftPinchStart = now
+                leftPinchOnPanel = pointingAtPanel(pose)
+            }
+            val canChange = currentProjectId != null && !isRecording && !transcribing &&
+                (voiceState == VoiceState.READY_FOR_PROMPT2 || voiceState == VoiceState.WALKING)
+            if (pinch && !handGrip && !leftPinchOnPanel && now - leftPinchStart >= HAND_HOLD_MS && canChange) {
+                handGrip = true
+            }
+            if (!pinch && leftPinchDown) {
+                if (!handGrip && !leftPinchOnPanel && locomotionEnabled && now - leftPinchStart < HAND_HOLD_MS) {
+                    handleTeleportation(pose)
+                }
+                handGrip = false
+            }
+            leftPinchDown = pinch
+            var out = 0L
+            if (locomotionEnabled) {
+                if (thumb(g.LeftMicrogestureSwipeLeft)) snapTurn(HAND_TURN_DEG)
+                if (thumb(g.LeftMicrogestureSwipeRight)) snapTurn(-HAND_TURN_DEG)
+                if (thumb(g.LeftMicrogestureSwipeForward)) stepAhead(HAND_STEP_M)
+                if (thumb(g.LeftMicrogestureSwipeBack)) returnToPanels()
+                if (thumb(g.LeftMicrogestureTapThumb)) out = out or BUTTON_X
+            }
+            thumb(g.LeftMicrogestures)
+            return out
+        }
+
         override fun execute() {
             if (!isLibraryLoaded) return
             houseGenerator?.pollFurniture()
@@ -1838,7 +1968,13 @@ class ImmersiveActivity : AppSystemActivity() {
                 if (!controller.isActive) continue
                 val hand = if (attachment.type.startsWith("left")) HAND_LEFT else HAND_RIGHT
 
-                val buttons = controller.buttonState.toLong()
+                val isHand = attachment.type.endsWith("_hand")
+                if (isHand != usingHands) {
+                    usingHands = isHand
+                    Log.i(TAG, if (isHand) "✋ Hands in use" else "🎮 Controllers in use")
+                }
+                val raw = controller.buttonState.toLong()
+                val buttons = if (isHand) handButtons(hand, raw, transform.transform) else raw
                 if (buttons != prevButtons[hand]) {
                     prevButtons[hand] = buttons
                     Log.d(TAG, "🎮 ${attachment.type} buttons: 0x${java.lang.Long.toHexString(buttons)}")
@@ -1920,7 +2056,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 val canClear = stateBefore == VoiceState.IDLE ||
                     stateBefore == VoiceState.READY_FOR_PROMPT2 ||
                     stateBefore == VoiceState.WALKING
-                if (canClear && bPressed) {
+                if (canClear && bPressed && !usingHands) {
                     Log.i(TAG, "🗑️ Button B — clearing house")
                     runOnUiThread { clearHouse() }
                 }

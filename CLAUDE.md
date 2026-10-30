@@ -364,6 +364,15 @@ only auto furniture) goes to `geometry.notes`. Headset side: `FurnitureBuilder.k
   standing gives the same view); walking keeps that lift and follows `HouseGenerator.floorLevelAt`
   (floor inside, the yard's `GROUND_TOP` outside). Panels go through `panelY(y)` so they keep their height
   relative to the head; `clearHouse` drops the lift.
+- **Hands** (no controllers needed — the Meta VR Start competition and Meta VR Glasses require it): the manifest
+  asks for `HAND_TRACKING`; `ConstructionInputSystem` sees `left_hand`/`right_hand` attachments and `handButtons` turns
+  them into controller bits, so the voice flow runs unchanged. Right pinch = A (hold to speak; on the confirm/review
+  screens a pinch aimed at a panel only presses its HTML button), right thumb tap = B (retry/edit, never clears the
+  house), left pinch = teleport where the left hand points, held `HAND_HOLD_MS` in a saved house = the grip (speak a
+  change); left thumb swipes (`MicrogesturesSystem`, a local `Microgestures` entity) turn `HAND_TURN_DEG`, step
+  `HAND_STEP_M`, go back to the panels (back); left thumb tap = x-ray. `usingHands` + `hint(controller, hands)` pick the
+  words on the panels. A pinch reports as A/X (some runtimes also set the trigger bit, so both are read). Thumb
+  gestures may not exist on Quest 2: everything but turning, stepping and x-ray also works by pinching.
 - `ProgressBar.kt` — two-entity (background + fill) VR progress bar driven by the image-progress WS.
 - `PanelActivity.kt` — WebView-backed confirmation/info panels (HTML rendered in VR).
 - Networking is OkHttp (HTTP + WebSocket).
