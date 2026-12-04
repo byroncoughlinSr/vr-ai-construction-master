@@ -10,6 +10,7 @@ import google.generativeai as genai
 from groq import APIStatusError, BadRequestError, Groq
 
 from ..config import settings
+from .. import ai_usage
 from .layout_check import layout_problems
 from .vr_furniture import shown_furniture
 from .vr_geometry_service import LayoutError, layout_as_rects
@@ -412,6 +413,8 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
 
         content = "".join(b.text for b in message.content if b.type == "text")
         usage = message.usage
+        # Streamed calls aren't counted by the SDK patch, so record this one by hand.
+        ai_usage.record("anthropic", message.model, feature="planner", **ai_usage.from_anthropic(message))
         logger.info(
             f"Claude response received ({message.model}, {usage.input_tokens} in / "
             f"{usage.output_tokens} out tokens, {message.id})"

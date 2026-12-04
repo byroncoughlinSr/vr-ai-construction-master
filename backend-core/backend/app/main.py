@@ -13,6 +13,10 @@ import time
 import uuid
 
 from .config import settings
+# Token/cost tracking for the AI Usage Monitor (http://localhost:8099). Patches the Groq,
+# Gemini, Anthropic and Ollama SDKs as they load; never raises. Off with AI_USAGE_DISABLED=1.
+from . import ai_usage
+ai_usage.install(project="vr-construction")
 from .database import run_migrations, get_db
 from .logging_config import setup_logging, get_logger
 from .health import comprehensive_health_check, readiness_check, liveness_check
