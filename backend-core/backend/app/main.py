@@ -31,6 +31,7 @@ from .api.v1.voice import router as voice_router
 from .api.v1.websocket import router as websocket_router
 from .api.v1.plants import furniture_router, router as plants_router
 from .api.v1.kitchen_styles import router as kitchen_styles_router
+from .api.v1.room_styles import router as room_styles_router
 from .api.v1.project_controls import router as project_controls_router
 from .api.v1.resources import router as resources_router
 from .api.v1.crm import router as crm_router
@@ -207,6 +208,12 @@ app.include_router(
     kitchen_styles_router,
     prefix="/api/v1/kitchen-styles",
     tags=["Kitchen Styles"]
+)
+
+app.include_router(
+    room_styles_router,
+    prefix="/api/v1/room-styles",
+    tags=["Room Styles"]
 )
 
 app.include_router(

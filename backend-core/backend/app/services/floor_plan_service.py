@@ -16,9 +16,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import AIGeneration, FloorPlan, Material, Project
-from . import kitchen_style_service, plant_model_service
+from . import kitchen_style_service, plant_model_service, room_style_service
 from .vr_exterior import exterior_spec
-from .vr_furniture import MoveError, furniture_spec, merge_furniture, move_piece, prune_furniture, rename_furniture_rooms
+from .vr_furniture import (
+    _KITCHEN, PIECES, MoveError, furniture_spec, merge_furniture, move_piece, prune_furniture, rename_furniture_rooms,
+    room_kind, shown_furniture, style_item_types, with_style_items,
+)
+from .vr_plants import name_key
 from .vr_geometry_service import (
     FT_TO_M,
     LayoutError,
@@ -238,6 +242,115 @@ def move_furniture(db: Session, plan: FloorPlan, ref: dict, x: float, z: float, 
     return target["name"]
 
 
+def _sized_rooms(plan: FloorPlan) -> list[dict]:
+    """The plan's rooms with ``dimensions`` (feet) as laid out: a tree plan's rooms have
+    no size of their own, and automatic furnishing goes by size."""
+    try:
+        built = {r["name"].strip().lower(): r for r in
+                 build_geometry_from_rooms(rooms_ft=list(plan.rooms or []), layout=plan.layout)["rooms"]}
+    except Exception as e:  # an unbuildable plan still lists its rooms
+        logger.warning(f"Rooms of floor plan {plan.id} not laid out: {e}")
+        built = {}
+    out = []
+    for room in plan.rooms or []:
+        if not isinstance(room, dict) or not room.get("name"):
+            continue
+        b = (built.get(str(room["name"]).strip().lower()) or {}).get("bounds")
+        if b:
+            room = {**room, "dimensions": {**(room.get("dimensions") or {}),
+                                           "length": round((b["x1"] - b["x0"]) / FT_TO_M, 2),
+                                           "width": round((b["z1"] - b["z0"]) / FT_TO_M, 2)}}
+        out.append(room)
+    return out
+
+
+def room_furniture(plan: FloorPlan) -> list[dict]:
+    """Each room's furniture as the dashboard edits it: ``{name, kind, level, items,
+    auto, style, kitchen_style}``. A room ``auto`` furnishes is shown with what it gets
+    (``auto: true``) until it is saved with a list of its own."""
+    spec = plan.furniture or {}
+    rooms = _sized_rooms(plan)
+    shown = (shown_furniture(spec, rooms) or {}).get("rooms") or {}
+    listed = {k.strip().lower() for k in (spec.get("rooms") or {})}
+    styles = {k.strip().lower(): v for k, v in (spec.get("styles") or {}).items()}
+    out = []
+    for room in rooms:
+        name = str(room["name"])
+        items = next((v for k, v in shown.items() if k.strip().lower() == name.strip().lower()), [])
+        out.append({
+            "name": name,
+            "kind": room_kind(name),
+            "level": room.get("level", 0),
+            "items": [dict(i) for i in items],
+            "auto": bool(spec.get("auto")) and name.strip().lower() not in listed,
+            "style": styles.get(name.strip().lower()),
+            "kitchen_style": next((i["style"] for i in items if i.get("style")), None),
+        })
+    return out
+
+
+def set_room_furniture(db: Session, plan: FloorPlan, room: str, items: Any = None, *, style: Any = ...,
+                       kitchen_style: Any = ..., reset: bool = False) -> FloorPlan:
+    """The dashboard's edit of one room's furniture, on ``plan`` in place (not committed).
+
+    ``items`` (a list) becomes the room's own list; ``style`` / ``kitchen_style`` (a
+    name, or None/"" for none; left out: unchanged) put a saved style on it, which adds
+    the style's items the room lacks (``with_style_items``). ``reset`` gives the room
+    back to automatic furnishing (its list is dropped)."""
+    name = next((str(r["name"]) for r in plan.rooms or [] if isinstance(r, dict)
+                 and str(r.get("name") or "").strip().lower() == str(room or "").strip().lower()), None)
+    if name is None:
+        raise FloorPlanError(f"there is no room called '{room}' in this house")
+    current = plan.furniture or {}
+    if reset:
+        spec = dict(current)
+        spec["rooms"] = {k: v for k, v in (current.get("rooms") or {}).items() if k.strip().lower() != name.lower()}
+        if not spec["rooms"]:
+            spec.pop("rooms")
+        plan.furniture = furniture_spec(spec) if spec else None
+        db.add(plan)
+        db.flush()
+        return plan
+    if items is None:
+        items = next((i["items"] for i in room_furniture(plan) if i["name"] == name), [])
+    if not isinstance(items, list):
+        raise FloorPlanError("items must be a list")
+    items = [dict(i) for i in items if isinstance(i, dict)]
+    if kitchen_style is not ...:
+        ks = " ".join(str(kitchen_style or "").split())
+        for i in items:
+            i.pop("style", None)
+        if ks:
+            kitchen = [i for i in items if (find := PIECES.get(name_key(i.get("type")))) and find.builder in _KITCHEN]
+            if not kitchen:  # a kitchen style is a look for cabinets: start with a run of them
+                items.insert(0, {"type": "counter"})
+                kitchen = items[:1]
+            for i in kitchen:
+                i["style"] = ks
+    raw: dict = {"rooms": {name: items}}
+    if style is not ...:
+        raw["styles"] = {name: " ".join(str(style or "").split())}
+    change = furniture_spec(raw) or {"rooms": {name: []}}
+    change.setdefault("rooms", {name: []})
+    change = with_style_items(change, current, _sized_rooms(plan),
+                              kitchen_style_service.ready_styles(db), room_style_service.ready_styles(db))
+    names = [str(r.get("name")) for r in plan.rooms or [] if isinstance(r, dict)]
+    plan.furniture = prune_furniture(merge_furniture(current, change), names)
+    db.add(plan)
+    db.flush()
+    logger.info(f"🛋️  {name} furniture of project {plan.project_id} v{plan.version} edited on the dashboard")
+    return plan
+
+
+def furniture_choices(db: Session) -> dict:
+    """What the dashboard's furniture editor offers: piece types and the saved styles."""
+    return {
+        "piece_types": style_item_types(),
+        "room_styles": [{"name": s.name, "room_type": s.room_type} for s in room_style_service.list_styles(db)],
+        "kitchen_styles": [s.name for s in kitchen_style_service.list_styles(db)],
+    }
+
+
 def update_furniture(db: Session, plan: FloorPlan, furniture: Any, source: str | None = None) -> FloorPlan:
     """Change the furniture on ``plan`` itself, without a new version (not committed):
     the rooms ``furniture`` lists are replaced, the others kept. Raises FloorPlanError
@@ -251,7 +364,8 @@ def update_furniture(db: Session, plan: FloorPlan, furniture: Any, source: str |
     db.flush()
     logger.info(
         f"🛋️  Furniture of project {plan.project_id} floor plan v{plan.version} updated in place"
-        f" ({', '.join(change.get('rooms') or {}) or 'auto'})" + (f" ({source})" if source else "")
+        f" ({', '.join([*(change.get('rooms') or {}), *(f'{k} style' for k in change.get('styles') or {})]) or 'auto'})"
+        + (f" ({source})" if source else "")
     )
     return plan
 
@@ -274,7 +388,8 @@ def update_paint(db: Session, plan: FloorPlan, paint: Any, source: str | None = 
 
 
 def site_summary(plan: FloorPlan, plant_models: list[str] | None = None,
-                 furniture_models: list[str] | None = None, kitchen_styles: list[str] | None = None) -> dict:
+                 furniture_models: list[str] | None = None, kitchen_styles: list[str] | None = None,
+                 room_styles: list[dict] | None = None) -> dict:
     """Where things are, in feet, so the AI can place plants and paths around the
     house: the footprint, the front door (and which way it faces), each room's
     rectangle, the other doors to the yard and the open (outdoor) parts of the footprint.
@@ -353,6 +468,9 @@ def site_summary(plan: FloorPlan, plant_models: list[str] | None = None,
         site["furniture_models"] = furniture_models[:20]
     if kitchen_styles:
         site["kitchen_styles"] = kitchen_styles[:10]
+    if room_styles:
+        # Saved looks for the other rooms: what each is called and the kind of room it is for.
+        site["room_styles"] = [{"name": s["name"], "room": s["room_type"]} for s in room_styles[:20]]
     return site
 
 
@@ -442,6 +560,7 @@ def geometry_for_plan(
     plant_models: list[dict] | None = None,
     furniture_models: list[dict] | None = None,
     kitchen_styles: list[dict] | None = None,
+    room_styles: list[dict] | None = None,
 ) -> dict:
     """VR geometry for one floor-plan version, named after the house.
     ``plant_models`` / ``furniture_models``: the finished photo models
@@ -454,6 +573,7 @@ def geometry_for_plan(
         furniture=plan.furniture,
         furniture_models=furniture_models,
         kitchen_styles=kitchen_styles,
+        room_styles=room_styles,
         materials=materials,
         project_id=plan.project_id,
         project_name=plan.name,
@@ -509,6 +629,7 @@ def geometry_for_project(
             plant_models=plant_model_service.ready_models(db, "plant"),
             furniture_models=plant_model_service.ready_models(db, "furniture"),
             kitchen_styles=kitchen_style_service.ready_styles(db),
+            room_styles=room_style_service.ready_styles(db),
         )
 
     rooms_ft, layout = _legacy_rooms(db, project.id)

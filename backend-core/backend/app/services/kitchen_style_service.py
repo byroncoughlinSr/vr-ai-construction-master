@@ -6,6 +6,13 @@ any house's kitchen can then be drawn in it: a kitchen piece with ``"style":
 "Farmhouse kitchen"`` (vr_furniture). The drawn counters keep stretching to fit;
 only their look comes from here. The appliances are photo models from the
 furniture library, which the runs leave room for at their real size.
+
+``items`` is what the designer picked for kitchens in this style, as many as they
+like: ``[{type, model_id, count}]`` (dishwasher, kitchen table, bar stools…), each with
+a photo model or the drawn piece. When the style is put on a kitchen, the items the
+kitchen lacks are added to it (``vr_furniture.with_style_items``), and every plain piece
+of an item's type is drawn as its model. ``stove_model_id`` / ``fridge_model_id`` are
+kept in step with the stove and refrigerator items (older styles had only those two).
 """
 
 from __future__ import annotations
@@ -17,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from ..models import KitchenStyle, PlantModel
 from .vr_exterior import color_hex
+from .vr_furniture import clean_style_items, style_item_types, style_models
 from .vr_plants import name_key
 
 logger = logging.getLogger(__name__)
@@ -38,7 +46,13 @@ DEFAULT_STYLE: dict[str, Any] = {
     "backsplash_color": "#d9d6cf",
     "stove_model_id": None,
     "fridge_model_id": None,
+    "items": [],
 }
+# Which item each of the two older appliance fields stands for.
+_APPLIANCES = {"stove_model_id": "stove", "fridge_model_id": "refrigerator"}
+# Offered first when adding an item to a kitchen style; any piece type may be added.
+SUGGESTED_ITEMS = ("refrigerator", "stove", "dishwasher", "kitchen island", "kitchen table", "round table",
+                   "bar stool", "dining chair", "counter", "bench", "rug", "potted plant")
 
 
 class KitchenStyleError(ValueError):
@@ -63,10 +77,29 @@ def clean_style(raw: Any, base: dict | None = None) -> dict:
             out[key] = value
     if "crown" in raw:
         out["crown"] = bool(raw["crown"])
-    for key in ("stove_model_id", "fridge_model_id"):
-        if key in raw:
+    base_items = (base or {}).get("items")
+    if "items" in raw:
+        out["items"] = clean_style_items(raw["items"])
+    elif base_items is not None:
+        out["items"] = clean_style_items(base_items)
+    else:
+        out["items"] = []
+    legacy = "items" not in raw and base_items is None  # a style from before items: built from its two fields
+    for key, kind in _APPLIANCES.items():
+        if key in raw and "items" not in raw:
             value = raw[key]
             out[key] = int(value) if isinstance(value, (int, float, str)) and str(value).strip().isdigit() else None
+            legacy = True
+        if legacy:
+            # The old field says it: put it on that item (adding the item when it has a model).
+            item = next((i for i in out["items"] if i["type"] == kind), None)
+            if item:
+                item["model_id"] = out[key]
+            elif out[key] is not None:
+                out["items"].append({"type": kind, "model_id": out[key], "count": 1})
+    for key, kind in _APPLIANCES.items():
+        out[key] = next((i["model_id"] for i in out["items"] if i["type"] == kind), None)
+    out["items"] = [dict(i) for i in out["items"]]
     return out
 
 
@@ -78,11 +111,11 @@ def _name(name: Any) -> str:
 
 
 def _check_models(db: Session, style: dict):
-    for key in ("stove_model_id", "fridge_model_id"):
-        if style.get(key) is not None:
-            model = db.get(PlantModel, style[key])
+    for item in style["items"]:
+        if item.get("model_id") is not None:
+            model = db.get(PlantModel, item["model_id"])
             if model is None or model.kind != "furniture":
-                raise KitchenStyleError(f"no furniture model {style[key]} for {key}")
+                raise KitchenStyleError(f"no furniture model {item['model_id']} for the {item['type']}")
 
 
 def _taken(db: Session, name: str, other: int | None = None) -> bool:
@@ -131,9 +164,17 @@ def ready_styles(db: Session) -> list[dict]:
     out = []
     for row in list_styles(db):
         style = clean_style(row.style)
-        for key in ("stove_model_id", "fridge_model_id"):
-            model = db.get(PlantModel, style[key]) if style[key] is not None else None
+        for item in style["items"]:
+            model = db.get(PlantModel, item["model_id"]) if item.get("model_id") is not None else None
             if model is None or model.kind != "furniture":
-                style[key] = None
+                item["model_id"] = None
+        for key, kind in _APPLIANCES.items():
+            style[key] = next((i["model_id"] for i in style["items"] if i["type"] == kind), None)
+        style["models"] = style_models(style["items"])
         out.append({"id": row.id, "name": row.name, **style})
     return out
+
+
+def item_choices() -> list[str]:
+    """Piece types for the dashboard's "Add item": the kitchen's usual ones first."""
+    return list(SUGGESTED_ITEMS) + [t for t in style_item_types() if t not in SUGGESTED_ITEMS]

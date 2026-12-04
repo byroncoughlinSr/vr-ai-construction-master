@@ -120,6 +120,32 @@ def apply_paint(rooms: list, change: Any) -> tuple[list, list[str]]:
     return out, changed
 
 
+def with_style_paint(rooms: list, furniture: Any, room_styles: list[dict] | None) -> list:
+    """``rooms`` with the paint of the saved room style each one is drawn in
+    (``furniture["styles"]``, room_style_service): a room's own paint wins, field by
+    field, and the style fills the rest."""
+    styles_of = (furniture or {}).get("styles") if isinstance(furniture, dict) else None
+    if not styles_of or not room_styles:
+        return list(rooms or [])
+    wanted = {" ".join(str(k).lower().split()): " ".join(str(v).lower().split()) for k, v in styles_of.items()}
+    by_name = {" ".join(str(s["name"]).lower().split()): s for s in room_styles}
+    out = []
+    for room in rooms or []:
+        style = by_name.get(wanted.get(" ".join(str(room.get("name", "")).lower().split()), "")) \
+            if isinstance(room, dict) else None
+        if not style:
+            out.append(room)
+            continue
+        new = dict(room)
+        for key in ("wall_color", "ceiling_color"):
+            if not paint_color(new.get(key)) and style.get(key):
+                new[key] = style[key]
+        if not isinstance(new.get("accent_wall"), dict) and style.get("accent_wall_color") and style.get("accent_wall_side"):
+            new["accent_wall"] = {"side": style["accent_wall_side"], "color": style["accent_wall_color"]}
+        out.append(new)
+    return out
+
+
 def room_paint(room: dict) -> dict | None:
     """``{"walls", "accent": {side, color} | None, "ceiling"}`` for a room, or None when
     nothing is painted."""

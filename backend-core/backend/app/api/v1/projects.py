@@ -15,8 +15,10 @@ from ...schemas.project import (
     ProjectListResponse, ProjectStats
 )
 from ...services import get_image_service
-from ...services import floor_plan_service, kitchen_style_service, plant_model_service
-from ...services.vr_furniture import furniture_spec, merge_furniture, with_named_style
+from ...services import floor_plan_service, kitchen_style_service, plant_model_service, room_style_service
+from ...services.vr_furniture import (
+    furniture_spec, merge_furniture, with_named_room_style, with_named_style, with_style_items,
+)
 from ...services.vr_paint import apply_paint
 from ...services.floor_plan_service import FloorPlanError
 from ...services.pm_client import ACTOR, PMClient, PMError, PMUnavailable, get_pm
@@ -464,6 +466,49 @@ def move_furniture(project_id: int, move: FurnitureMove, db: Session = Depends(g
     return {"moved": True, "room": room, "version": plan.version}
 
 
+class RoomFurnitureEdit(BaseModel):
+    room: str = Field(..., description="The room's name")
+    items: Optional[list[dict]] = Field(None, description="The room's pieces (vr_furniture items); left out: unchanged")
+    style: Optional[str] = Field(None, description="A saved room style's name; \"\" takes it off")
+    kitchen_style: Optional[str] = Field(None, description="A saved kitchen style's name; \"\" takes it off")
+    reset: bool = Field(False, description="Give the room back to automatic furnishing")
+
+
+@router.get("/{project_id}/furniture")
+def get_furniture(project_id: int, db: Session = Depends(get_db)):
+    """Each room's furniture on the current floor plan, for the dashboard's editor, and
+    the piece types and saved styles it can choose from."""
+    plan = floor_plan_service.current_floor_plan(db, project_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="This project has no floor plan")
+    return {"version": plan.version, "rooms": floor_plan_service.room_furniture(plan),
+            **floor_plan_service.furniture_choices(db)}
+
+
+@router.put("/{project_id}/furniture/room")
+def edit_room_furniture(project_id: int, edit: RoomFurnitureEdit, db: Session = Depends(get_db)):
+    """One room's furniture edited on the dashboard: saved on the current floor plan in
+    place (the house keeps its version). Returns the room as ``GET .../furniture`` does."""
+    plan = floor_plan_service.current_floor_plan(db, project_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="This project has no floor plan")
+    given = edit.model_fields_set
+    try:
+        floor_plan_service.set_room_furniture(
+            db, plan, edit.room, edit.items,
+            style=edit.style if "style" in given else ...,
+            kitchen_style=edit.kitchen_style if "kitchen_style" in given else ...,
+            reset=edit.reset,
+        )
+    except FloorPlanError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e))
+    db.commit()
+    db.refresh(plan)
+    room = next(r for r in floor_plan_service.room_furniture(plan) if r["name"].lower() == edit.room.strip().lower())
+    return {"version": plan.version, "room": room}
+
+
 @router.post("/{project_id}/floor-plan/refine")
 async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db: Session = Depends(get_db)):
     """Change the house in words; used by the headset's voice refinement and the dashboard.
@@ -475,6 +520,7 @@ async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db:
     from .ai_planning import planning_service  # one shared planner (and its Ollama probe state)
 
     current = _current_plan(db, project_id)
+    room_styles = [{"name": s.name, "room_type": s.room_type} for s in room_style_service.list_styles(db)]
     logger.info(f"✏️  Refining project {project_id} v{current.version}: {refine.instruction[:160]}")
     try:
         result = await planning_service.refine_floor_plan(
@@ -484,6 +530,7 @@ async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db:
                 plant_models=[m["name"] for m in plant_model_service.ready_models(db, "plant")],
                 furniture_models=[m["name"] for m in plant_model_service.ready_models(db, "furniture")],
                 kitchen_styles=[s.name for s in kitchen_style_service.list_styles(db)],
+                room_styles=room_styles,
             ),
         )
     except Exception as e:
@@ -497,6 +544,16 @@ async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db:
     paint = revised.get("paint")
     if furniture is not None:
         furniture = with_named_style(furniture, refine.instruction, [s.name for s in kitchen_style_service.list_styles(db)])
+    # "Make the family room Cozy cabin": the style goes on that room even when the AI left it out.
+    furniture = with_named_room_style(
+        furniture, refine.instruction, room_styles,
+        [str(r.get("name")) for r in current.rooms or [] if isinstance(r, dict) and r.get("name")],
+    )
+    # A style newly put on a room brings the items its designer picked (those the room lacks).
+    furniture = with_style_items(
+        furniture, current.furniture, [r for r in current.rooms or [] if isinstance(r, dict)],
+        kitchen_style_service.ready_styles(db), room_style_service.ready_styles(db),
+    )
     scope = str(revised.get("scope") or "").strip().lower()
     if scope not in ("exterior", "furniture", "paint", "floor_plan", "both"):
         scope = (
