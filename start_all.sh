@@ -14,6 +14,19 @@ PM_MCP_BIN="${PM_MCP_BIN:-/development/pm-mcp/.venv/bin/pm-mcp}"
 PM_MCP_DB="${PM_MCP_DB:-$HOME/.local/share/pm-mcp/pm.db}"
 PM_MCP_PORT="${PM_MCP_PORT:-8765}"
 PM_MCP_LOG="$BACKEND_DIR/pm-mcp.log"
+DASHBOARD_BUILD_LOG="$DASHBOARD_DIR/build.log"
+
+# npm comes from nvm, which ~/.bashrc only loads for interactive shells, so a
+# launch from the desktop icon wouldn't find it. Load nvm here if npm is missing.
+if ! command -v npm >/dev/null 2>&1; then
+    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+    # shellcheck disable=SC1091
+    [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+fi
+if ! command -v npm >/dev/null 2>&1; then
+    echo "❌ npm not found (install Node via nvm, or add npm to PATH)"
+    exit 1
+fi
 
 cleanup() {
     trap - EXIT INT TERM
@@ -99,10 +112,11 @@ if [ "${DASHBOARD_DEV:-0}" = "1" ]; then
     DASH_PID=$!
 else
     echo "4. Building dashboard for Apache..."
-    if npm run build >/dev/null 2>&1; then
+    if npm run build >"$DASHBOARD_BUILD_LOG" 2>&1; then
         echo "   ✓ Dashboard on http://$(hostname -I | awk '{print $1}'):8081 (Apache serves dist/)"
     else
-        echo "⚠️  Dashboard build failed (run npm run build in $DASHBOARD_DIR); Apache serves the last build"
+        echo "⚠️  Dashboard build failed; Apache serves the last build. Last lines of $DASHBOARD_BUILD_LOG:"
+        tail -15 "$DASHBOARD_BUILD_LOG" | sed 's/^/   /'
     fi
 fi
 

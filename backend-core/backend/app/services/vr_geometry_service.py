@@ -1189,6 +1189,7 @@ def _build_storey(
     furniture: dict | None = None,
     furniture_models: list[dict] | None = None,
     kitchen_styles: list[dict] | None = None,
+    room_styles: list[dict] | None = None,
     level: int = 0,
     rise: float | None = None,
     holes: list[dict] | None = None,
@@ -1538,6 +1539,7 @@ def _build_storey(
         [{"id": r["id"], "name": r["name"], "bounds": r["bounds"]} for r in rooms_out],
         openings, furniture_models, kitchen_styles,
         blocked=[st["footprint"] for st in stairs + holes],
+        room_styles=room_styles,
     )
     notes += furniture_notes
     if stairs or holes:
@@ -1611,7 +1613,7 @@ def build_geometry_from_rooms(rooms_ft: list[dict], layout: dict | None = None, 
     height, the upper floor's slab replaces the ceilings under it, stair rooms climb to
     it, and the outside (wall finish per storey, the roof over the top of each stack, one
     yard) is built over the whole house."""
-    from .vr_paint import build_paint
+    from .vr_paint import build_paint, with_style_paint
 
     levels = layout_levels(layout) if isinstance(layout, dict) else {0: layout}
     if len(levels) == 1:
@@ -1621,7 +1623,9 @@ def build_geometry_from_rooms(rooms_ft: list[dict], layout: dict | None = None, 
     else:
         geometry = _build_levels(rooms_ft, layout, levels, **kwargs)
     # Painted walls and ceilings, from the finished rooms (lifted, ceilings cut under the floors above).
-    geometry["paint"] = build_paint(geometry["rooms"], rooms_ft or [], WALL_T)
+    # A room drawn in a saved room style takes the style's paint where it has none of its own.
+    painted = with_style_paint(rooms_ft or [], kwargs.get("furniture"), kwargs.get("room_styles"))
+    geometry["paint"] = build_paint(geometry["rooms"], painted, WALL_T)
     return geometry
 
 

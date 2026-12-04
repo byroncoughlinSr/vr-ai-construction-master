@@ -65,16 +65,7 @@
             </label>
           </div>
           <q-toggle v-model="editor.style.crown" label="Crown molding on the wall cabinets" />
-          <div class="row q-col-gutter-sm">
-            <q-select
-              v-model="editor.style.stove_model_id" :options="modelOptions" label="Stove (photo model)" class="col-6"
-              outlined dense emit-value map-options clearable hint="Leave empty for the drawn range"
-            />
-            <q-select
-              v-model="editor.style.fridge_model_id" :options="modelOptions" label="Refrigerator (photo model)" class="col-6"
-              outlined dense emit-value map-options clearable hint="Leave empty for the drawn fridge"
-            />
-          </div>
+          <StyleItems v-model="editor.style.items" :choices="choices.items" :models="models" title="Kitchen items" />
           <div v-if="editor.error" class="text-negative">{{ editor.error }}</div>
         </q-card-section>
         <q-card-actions align="right">
@@ -89,6 +80,8 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { apiClient } from 'src/services/api'
+import StyleItems from './StyleItems.vue'
+import type { StyleItem } from './StyleItems.vue'
 
 // A saved kitchen look, as GET /kitchen-styles returns it (kitchen_style_service.as_dict).
 export interface KitchenStyle {
@@ -103,10 +96,12 @@ export interface KitchenStyle {
   fleck: string | null
   backsplash: string
   backsplash_color: string
+  // Kept in step with the stove and refrigerator items by the server.
   stove_model_id: number | null
   fridge_model_id: number | null
+  items: StyleItem[]
 }
-type StyleFields = Omit<KitchenStyle, 'id' | 'name'>
+type StyleFields = Omit<KitchenStyle, 'id' | 'name' | 'stove_model_id' | 'fridge_model_id'>
 
 const props = defineProps<{ models: { id: number; name: string; status: string }[] }>()
 
@@ -117,14 +112,14 @@ const LABELS: Record<string, string> = {
 const ENDPOINT = '/kitchen-styles'
 
 const styles = ref<KitchenStyle[]>([])
-const choices = reactive({ door: ['flat', 'shaker', 'raised'], uppers: ['solid', 'glass'], backsplash: ['none', 'tile', 'mosaic'] })
+const choices = reactive({
+  door: ['flat', 'shaker', 'raised'], uppers: ['solid', 'glass'], backsplash: ['none', 'tile', 'mosaic'],
+  items: ['refrigerator', 'stove', 'dishwasher', 'kitchen island', 'kitchen table', 'bar stool'] as string[]
+})
 const defaults = ref<StyleFields | null>(null)
 const error = ref('')
 const editor = reactive({ open: false, id: 0, name: '', style: {} as StyleFields, busy: false, error: '' })
 
-const modelOptions = computed(() =>
-  props.models.filter(m => m.status === 'ready').map(m => ({ label: m.name, value: m.id }))
-)
 const hasFleck = computed({
   get: () => !!editor.style.fleck,
   set: (on: boolean) => { editor.style.fleck = on ? '#8f8a80' : null }
@@ -137,13 +132,19 @@ const errorMessage = (err: unknown, fallback: string) => {
 }
 
 const modelName = (id: number | null) => props.models.find(m => m.id === id)?.name
+// An older style (from before items) still names its two appliances.
+const itemsOf = (s: KitchenStyle): StyleItem[] => s.items ?? [
+  ...(s.stove_model_id ? [{ type: 'stove', model_id: s.stove_model_id, count: 1 }] : []),
+  ...(s.fridge_model_id ? [{ type: 'refrigerator', model_id: s.fridge_model_id, count: 1 }] : [])
+]
+const itemText = (i: StyleItem) =>
+  (modelName(i.model_id) ?? i.type) + (i.count > 1 ? ` ×${i.count}` : '')
 const summary = (s: KitchenStyle) => [
   `${LABELS[s.door] ?? s.door} doors`,
   s.uppers === 'glass' ? 'glass uppers' : null,
   s.backsplash !== 'none' ? `${s.backsplash} backsplash` : null,
   s.crown ? 'crown' : null,
-  modelName(s.stove_model_id),
-  modelName(s.fridge_model_id)
+  ...itemsOf(s).map(itemText)
 ].filter(Boolean).join(' · ')
 
 async function load() {
@@ -158,13 +159,13 @@ async function load() {
 }
 
 const FIELDS: (keyof StyleFields)[] = [
-  'cabinet', 'door', 'uppers', 'handle', 'crown', 'top', 'fleck', 'backsplash', 'backsplash_color',
-  'stove_model_id', 'fridge_model_id'
+  'cabinet', 'door', 'uppers', 'handle', 'crown', 'top', 'fleck', 'backsplash', 'backsplash_color', 'items'
 ]
 
 function openEditor(s?: KitchenStyle) {
   const from = (s ?? defaults.value ?? {}) as Partial<StyleFields>
   const style = Object.fromEntries(FIELDS.map(k => [k, from[k] ?? null])) as unknown as StyleFields
+  style.items = (s ? itemsOf(s) : from.items ?? []).map(i => ({ ...i }))
   Object.assign(editor, { open: true, id: s?.id ?? 0, name: s?.name ?? '', style, busy: false, error: '' })
 }
 

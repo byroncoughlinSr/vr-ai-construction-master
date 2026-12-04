@@ -11,7 +11,7 @@
     <q-card class="q-mb-lg">
       <q-card-section>
         <div class="text-h6 q-mb-sm">{{ text.add }}</div>
-        <q-form class="row q-col-gutter-md" @submit.prevent="addModel">
+        <q-form ref="formRef" class="row q-col-gutter-md" @submit.prevent="addModel">
           <q-input
             v-model="form.name" class="col-12 col-sm-4" label="Name *" :hint="`What plans call it, e.g. ${text.example}`"
             outlined dense :rules="[v => !!v?.trim() || 'Give it a name']"
@@ -98,6 +98,7 @@
     </div>
 
     <KitchenStyles v-if="kind === 'furniture'" :models="models" />
+    <RoomStyles v-if="kind === 'furniture'" :models="models" />
 
     <q-dialog v-model="recolor.open">
       <q-card v-if="recolor.model" class="recolor-card">
@@ -151,9 +152,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import type { QForm } from 'quasar'
 import { apiClient } from 'src/services/api'
 import KitchenStyles from 'src/components/furniture/KitchenStyles.vue'
+import RoomStyles from 'src/components/furniture/RoomStyles.vue'
 
 // A plant or piece of furniture in a library, as plant_model_service.serialize returns it.
 export interface PlantModel {
@@ -225,6 +228,7 @@ const loading = ref(false)
 const adding = ref(false)
 const error = ref('')
 const form = reactive({ name: '', height: null as number | null, photo: null as File | null, description: '' })
+const formRef = ref<QForm | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const isWorking = (m: PlantModel) => m.status === 'pending' || m.status === 'generating'
@@ -279,6 +283,9 @@ async function addModel() {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     Object.assign(form, { name: '', height: null, photo: null, description: '' })
+    // Emptying the name re-runs its rule; without this the cleared form shows "Give it a name"
+    await nextTick()
+    formRef.value?.resetValidation()
     await load()
   } catch (err) {
     error.value = errorMessage(err, `Could not add the ${props.kind === 'plant' ? 'plant' : 'piece'}`)

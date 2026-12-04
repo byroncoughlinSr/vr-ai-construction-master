@@ -42,6 +42,7 @@ class MeshInstances(
 
     private val meshUris = mutableListOf<String>()
     private val groupUris = mutableMapOf<String, List<String>>()
+    private val meshBounds = mutableMapOf<String, Pair<Vector3, Vector3>>()
     private var meshSerial = 0
 
     /** How many distinct meshes have been registered since [clear]. */
@@ -54,7 +55,7 @@ class MeshInstances(
     fun buildInstance(instance: JSONObject, meshes: JSONObject): List<Entity> {
         val key = instance.optString("mesh")
         val uris = groupUris.getOrPut(key) {
-            meshes.optJSONObject(key)?.let { register(it) } ?: emptyList()
+            meshes.optJSONObject(key)?.let { register(key, it) } ?: emptyList()
         }
         if (uris.isEmpty()) return emptyList()
         val position = vector(instance.getJSONObject("position"), SCALE)
@@ -86,10 +87,18 @@ class MeshInstances(
         }
     }
 
+    /** The corners (min, max) round every color group of [instance]'s mesh, scaled; null before it is built. */
+    fun bounds(instance: JSONObject): Pair<Vector3, Vector3>? {
+        val (lo, hi) = meshBounds[instance.optString("mesh")] ?: return null
+        val s = vector(instance.getJSONObject("scale"), SCALE)
+        return Vector3(lo.x * s.x, lo.y * s.y, lo.z * s.z) to Vector3(hi.x * s.x, hi.y * s.y, hi.z * s.z)
+    }
+
     fun clear() {
         meshUris.forEach { activity.unregisterMeshCreator(it) }
         meshUris.clear()
         groupUris.clear()
+        meshBounds.clear()
     }
 
     /**
@@ -97,12 +106,19 @@ class MeshInstances(
      * (xyz per corner, one winding); both windings and flat normals are added here,
      * so thin parts (leaves, panels) show from either side. Returns the groups' URIs.
      */
-    private fun register(mesh: JSONObject): List<String> {
+    private fun register(key: String, mesh: JSONObject): List<String> {
         val groups = mesh.optJSONArray("groups") ?: return emptyList()
         val uris = mutableListOf<String>()
+        val lo = FloatArray(3) { Float.MAX_VALUE }
+        val hi = FloatArray(3) { -Float.MAX_VALUE }
         for (g in 0 until groups.length()) {
             val group = groups.getJSONObject(g)
             val src = group.getJSONArray("positions")
+            for (i in 0 until src.length()) {
+                val v = src.getDouble(i).toFloat()
+                lo[i % 3] = minOf(lo[i % 3], v)
+                hi[i % 3] = maxOf(hi[i % 3], v)
+            }
             val triangles = src.length() / 9
             if (triangles == 0) continue
             val positions = FloatArray(triangles * 18)
@@ -147,6 +163,7 @@ class MeshInstances(
             meshUris.add(uri)
             uris.add(uri)
         }
+        if (lo[0] <= hi[0]) meshBounds[key] = Vector3(lo[0], lo[1], lo[2]) to Vector3(hi[0], hi[1], hi[2])
         return uris
     }
 

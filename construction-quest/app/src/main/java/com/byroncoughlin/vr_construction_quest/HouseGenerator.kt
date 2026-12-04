@@ -183,6 +183,9 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
     /** Once a frame: notice furniture let go (see [FurnitureBuilder.poll]). */
     fun pollFurniture() = furniture.poll()
 
+    /** True when [entity] picks up a piece of furniture (its invisible grab box). */
+    fun isFurnitureHandle(entity: Entity) = furniture.isHandle(entity)
+
     /**
      * Save where a piece of furniture was put down (world metres, the geometry's yaw) on
      * project [projectId]'s floor plan. Returns the room it is now in, or null on failure.

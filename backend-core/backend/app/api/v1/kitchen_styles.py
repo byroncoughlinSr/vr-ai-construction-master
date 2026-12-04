@@ -20,7 +20,8 @@ router = APIRouter()
 class StyleIn(BaseModel):
     name: Optional[str] = Field(None, description="What plans call it: \"Farmhouse kitchen\"")
     style: dict[str, Any] = Field(default_factory=dict, description="cabinet, door, uppers, handle, crown, top, "
-                                  "fleck, backsplash, backsplash_color, stove_model_id, fridge_model_id")
+                                  "fleck, backsplash, backsplash_color, items [{type, model_id, count}] "
+                                  "(stove_model_id / fridge_model_id still accepted)")
 
 
 def _get(db: Session, style_id: int) -> KitchenStyle:
@@ -35,7 +36,8 @@ def list_styles(db: Session = Depends(get_db)):
     return {
         "styles": [kitchen_style_service.as_dict(s) for s in kitchen_style_service.list_styles(db)],
         "choices": {"door": kitchen_style_service.DOORS, "uppers": kitchen_style_service.UPPERS,
-                    "backsplash": kitchen_style_service.BACKSPLASHES},
+                    "backsplash": kitchen_style_service.BACKSPLASHES,
+                    "items": kitchen_style_service.item_choices()},
         "defaults": kitchen_style_service.DEFAULT_STYLE,
     }
 

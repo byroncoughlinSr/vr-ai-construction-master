@@ -109,6 +109,7 @@ PIECES: dict[str, Piece] = {
     "kitchen island": Piece("island", 6.0, 3.0, 3.0, "center", WHITE),
     "refrigerator": Piece("fridge", 3.0, 2.6, 5.9, "wall", STEEL),
     "stove": Piece("stove", 2.5, 2.2, 3.0, "wall", STEEL),
+    "dishwasher": Piece("dishwasher", 2.0, 2.1, 2.9, "wall", STEEL),
     # Bathroom and laundry
     "toilet": Piece("toilet", 1.7, 2.4, 2.6, "wall", WHITE),
     "vanity": Piece("vanity", 3.0, 1.8, 2.8, "wall", WHITE),
@@ -146,7 +147,7 @@ _ALIASES = {
     "upright piano": "piano", "grand piano": "piano", "kitchen counter": "counter",
     "countertop": "counter", "kitchen cabinet": "counter", "cabinetry": "counter",
     "island": "kitchen island", "fridge": "refrigerator", "range": "stove", "oven": "stove",
-    "cooktop": "stove", "commode": "toilet", "bathroom sink": "vanity", "kitchen sink": "counter",
+    "cooktop": "stove", "dish washer": "dishwasher", "commode": "toilet", "bathroom sink": "vanity", "kitchen sink": "counter",
     "bath": "bathtub", "tub": "bathtub", "soaking tub": "bathtub", "shower stall": "shower",
     "walk in shower": "shower", "washing machine": "washer", "clothes dryer": "dryer",
     "area rug": "rug", "carpet": "rug", "runner": "rug", "lamp": "floor lamp",
@@ -400,8 +401,10 @@ def _key(value: Any) -> str:
 def furniture_spec(raw: Any) -> dict | None:
     """Clean a ``furniture`` description (as the AI or the dashboard sent it).
 
-    Takes ``{"auto": bool, "rooms": {name: [items]}}``, a ``{name: [items]}`` map or
-    a list of items that each name their ``room``. Returns the stored form or None.
+    Takes ``{"auto": bool, "rooms": {name: [items]}, "styles": {name: style}}``, a
+    ``{name: [items]}`` map or a list of items that each name their ``room``.
+    ``styles`` gives rooms a saved room style (room_style_service) by name. Returns
+    the stored form or None.
     """
     if isinstance(raw, list):
         rooms: dict[str, list] = {}
@@ -416,7 +419,7 @@ def furniture_spec(raw: Any) -> dict | None:
         spec["auto"] = bool(raw.get("auto")) and str(raw.get("auto")).strip().lower() not in ("false", "0", "no")
     rooms_raw = raw.get("rooms")
     if not isinstance(rooms_raw, dict):
-        rooms_raw = {k: v for k, v in raw.items() if k != "auto" and isinstance(v, list)}
+        rooms_raw = {k: v for k, v in raw.items() if k not in ("auto", "styles") and isinstance(v, list)}
     rooms_out: dict[str, list] = {}
     for name, items in rooms_raw.items():
         name = re.sub(r"\s+", " ", str(name or "")).strip()[:80]
@@ -427,7 +430,25 @@ def furniture_spec(raw: Any) -> dict | None:
         rooms_out[name] = clean[:MAX_PER_ROOM]
     if rooms_out:
         spec["rooms"] = rooms_out
+    # An empty name stays: it is a change taking the room's style off (merge_furniture).
+    styles = _clean_styles(raw.get("styles"), keep_empty=True)
+    if styles:
+        spec["styles"] = styles
     return spec or None
+
+
+def _clean_styles(raw: Any, keep_empty: bool = False) -> dict[str, str]:
+    """``{room name: room style name}``; with ``keep_empty`` an empty name stays (a
+    change that takes a room's style off)."""
+    out: dict[str, str] = {}
+    if not isinstance(raw, dict):
+        return out
+    for room, style in raw.items():
+        room = re.sub(r"\s+", " ", str(room or "")).strip()[:80]
+        style = " ".join(str(style or "").split())[:80]
+        if room and (style or keep_empty):
+            out[room] = style
+    return out
 
 
 def merge_furniture(current: dict | None, change: dict | None) -> dict | None:
@@ -445,6 +466,16 @@ def merge_furniture(current: dict | None, change: dict | None) -> dict | None:
         out["auto"] = change["auto"]
     if rooms:
         out["rooms"] = rooms
+    if "styles" in change:
+        styles = dict(out.get("styles") or {})
+        lower = {k.lower(): k for k in styles}
+        for name, style in (change.get("styles") or {}).items():
+            styles.pop(lower.get(name.lower(), name), None)
+            if style:
+                styles[name] = style
+        out.pop("styles", None)
+        if styles:
+            out["styles"] = styles
     return out or None
 
 
@@ -551,22 +582,185 @@ def with_named_style(raw: Any, instruction: str, style_names: list[str]) -> dict
     return spec
 
 
+_NUMBER_WORDS = {w: str(i) for i, ws in enumerate(
+    [(), ("one", "first"), ("two", "second"), ("three", "third"), ("four", "fourth"), ("five", "fifth"),
+     ("six", "sixth"), ("seven", "seventh"), ("eight", "eighth"), ("nine", "ninth"), ("ten", "tenth")]) for w in ws}
+
+
+def _room_words(text: Any) -> str:
+    """``name_key`` with number words as digits, so "bedroom one" names "Bedroom 1"."""
+    return " ".join(_NUMBER_WORDS.get(w, w) for w in name_key(text).split())
+
+
+def with_named_room_style(raw: Any, instruction: str, styles: list[dict], room_names: list[str]) -> dict | None:
+    """``raw`` (the AI's furniture change, maybe None) with the room style the request
+    names put on the rooms it is for, where the AI left it out ("make the family room
+    Cozy cabin": the AI changed nothing, or only the pieces). ``styles`` are ``{"name",
+    "room_type"}``. The rooms are the ones the request names, else every room of the
+    style's kind ("use Coastal bedroom" styles each bedroom)."""
+    from .room_style_service import ROOM_KINDS
+
+    spec = furniture_spec(raw) if raw is not None else None
+    words = f" {_room_words(instruction)} "
+    named = next((s for s in sorted(styles, key=lambda s: len(s["name"]), reverse=True)
+                  if _room_words(s["name"]) and f" {_room_words(s['name'])} " in words), None)
+    if not named:
+        return spec
+    already = {k.strip().lower() for k, v in ((spec or {}).get("styles") or {}).items()
+               if name_key(v) == name_key(named["name"])}
+    if already:
+        return spec
+    # Rooms named in the request, longest first ("primary bedroom" before "bedroom"),
+    # the style's own name taken out first so "Coastal living room" names no room.
+    rest = words.replace(f" {_room_words(named['name'])} ", " ")
+    rooms = [r for r in room_names if _room_words(r) and f" {_room_words(r)} " in rest]
+    if not rooms:
+        kinds = ROOM_KINDS.get(named["room_type"], ())
+        rooms = [r for r in room_names if room_kind(r) in kinds]
+        # A family room style goes on the family room when the house has one.
+        typed = [r for r in rooms if named["room_type"] in name_key(r).split()]
+        rooms = typed or rooms
+    if not rooms:
+        return spec
+    out = dict(spec or {})
+    out["styles"] = {**(out.get("styles") or {}), **{r: named["name"] for r in rooms}}
+    return out
+
+
+MAX_STYLE_ITEMS = 24
+MAX_STYLE_COUNT = 12
+
+
+def style_item_types() -> list[str]:
+    """The piece types a saved style may list (every piece but the free-form box)."""
+    return [k for k in PIECES if k != "custom"]
+
+
+def clean_style_items(raw: Any) -> list[dict]:
+    """A saved style's items as the dashboard sent them, cleaned: ``[{type, model_id,
+    count}]`` with ``type`` a ``PIECES`` key (words find one: "dish washer"), ``model_id``
+    a furniture model or None (the drawn piece), ``count`` 1–12. One entry per type,
+    the first kept."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, str):
+            entry = {"type": entry}
+        if not isinstance(entry, dict):
+            continue
+        t = name_key(entry.get("type"))
+        t = t if t in PIECES else find_piece(t)
+        if not t or t == "custom" or t in seen:
+            continue
+        model = entry.get("model_id")
+        model = int(model) if isinstance(model, (int, float, str)) and str(model).strip().isdigit() else None
+        try:
+            count = max(1, min(MAX_STYLE_COUNT, int(entry.get("count") or 1)))
+        except (TypeError, ValueError):
+            count = 1
+        seen.add(t)
+        out.append({"type": t, "model_id": model, "count": count})
+        if len(out) >= MAX_STYLE_ITEMS:
+            break
+    return out
+
+
+def style_models(items: list[dict]) -> dict[str, int]:
+    """``{piece type: model id}`` of a style's items that have a photo model."""
+    return {i["type"]: i["model_id"] for i in items if i.get("model_id")}
+
+
+def with_style_items(change: dict | None, current: dict | None, rooms: list[dict],
+                     kitchen_styles: list[dict], room_styles: list[dict]) -> dict | None:
+    """``change`` (a cleaned furniture change) with the items of each style it newly puts
+    on a room written into that room's list: a room style named in ``styles``, or a
+    kitchen style on a kitchen piece, that ``current`` didn't already give the room.
+    What the room has already (its listed items, or what ``auto`` furnishes it with) is
+    kept; only types it lacks are added. Once written they are the room's own, so a
+    later change can take one out without the style putting it back.
+    ``rooms`` are the plan's rooms (``name``, ``dimensions`` in feet); the styles are
+    ``ready_styles`` dicts with ``name`` and ``items``."""
+    if not change:
+        return change
+    current = current or {}
+    out = dict(change)
+    out_rooms = dict(out.get("rooms") or {})
+    cur_rooms = {k.strip().lower(): v for k, v in (current.get("rooms") or {}).items()}
+    cur_styles = {k.strip().lower(): name_key(v) for k, v in (current.get("styles") or {}).items()}
+    by_name = {str(r.get("name") or "").strip().lower(): r for r in rooms if isinstance(r, dict)}
+    auto = change.get("auto", current.get("auto", False))
+
+    def find(styles: list[dict], name: Any) -> dict | None:
+        key = name_key(name)
+        return next((st for st in styles if key and name_key(st["name"]) == key), None)
+
+    def kitchen_style_of(items: list[dict] | None) -> str:
+        return next((name_key(i["style"]) for i in items or [] if i.get("style")), "")
+
+    newly: dict[str, list[dict]] = {}  # room name (as in the change) -> styles newly on it
+    for room, style_name in (change.get("styles") or {}).items():
+        st = find(room_styles, style_name)
+        if st and cur_styles.get(room.strip().lower()) != name_key(st["name"]):
+            newly.setdefault(room, []).append(st)
+    for room, items in (change.get("rooms") or {}).items():
+        named = kitchen_style_of(items)
+        st = find(kitchen_styles, named) if named else None
+        if st and kitchen_style_of(cur_rooms.get(room.strip().lower())) != named:
+            newly.setdefault(room, []).append(st)
+
+    for room, styles in newly.items():
+        lower = room.strip().lower()
+        existing = next((v for k, v in out_rooms.items() if k.strip().lower() == lower), None)
+        if existing is not None:
+            items = list(existing)
+        elif lower in cur_rooms:
+            items = list(cur_rooms[lower])
+        elif auto and lower in by_name:
+            dims = by_name[lower].get("dimensions") or {}
+            try:
+                items = auto_items(room, _m(float(dims["length"])), _m(float(dims["width"])))
+            except (KeyError, TypeError, ValueError):
+                items = []
+            items = [i for i in (_clean_item(r, room_kind(room)) for r in items) if i]
+        else:
+            items = []
+        have = {i["type"] for i in items}
+        for st in styles:
+            for entry in st.get("items") or []:
+                if entry["type"] in have or len(items) >= MAX_PER_ROOM:
+                    continue
+                item = _clean_item({"type": entry["type"], "count": entry.get("count", 1)}, room_kind(room))
+                if item:
+                    items.append(item)
+                    have.add(entry["type"])
+        out_rooms = {k: v for k, v in out_rooms.items() if k.strip().lower() != lower}
+        out_rooms[room] = items
+    if out_rooms:
+        out["rooms"] = out_rooms
+    return out
+
+
 def rename_furniture_rooms(spec: dict | None, mapping: dict[str, str]) -> dict | None:
     """``spec`` with room names renamed (``mapping`` keys lower-case)."""
-    if not spec or not spec.get("rooms") or not mapping:
+    if not spec or not (spec.get("rooms") or spec.get("styles")) or not mapping:
         return spec
-    return {**spec, "rooms": {mapping.get(k.strip().lower(), k): v for k, v in spec["rooms"].items()}}
+    out = dict(spec)
+    for key in ("rooms", "styles"):
+        if spec.get(key):
+            out[key] = {mapping.get(k.strip().lower(), k): v for k, v in spec[key].items()}
+    return out
 
 
 def prune_furniture(spec: dict | None, room_names: list[str]) -> dict | None:
     """Drop the furniture of rooms the plan no longer has."""
-    if not spec or not spec.get("rooms"):
+    if not spec or not (spec.get("rooms") or spec.get("styles")):
         return spec
     names = {n.strip().lower() for n in room_names}
-    rooms = {k: v for k, v in spec["rooms"].items() if k.strip().lower() in names}
-    out = {k: v for k, v in spec.items() if k != "rooms"}
-    if rooms:
-        out["rooms"] = rooms
+    out = {k: v for k, v in spec.items() if k not in ("rooms", "styles")}
+    for key in ("rooms", "styles"):
+        kept = {k: v for k, v in (spec.get(key) or {}).items() if k.strip().lower() in names}
+        if kept:
+            out[key] = kept
     return out or None
 
 
@@ -574,6 +768,8 @@ def summary(spec: dict | None) -> dict:
     """The furniture as the refine prompt shows it: ``{room: "sofa, coffee table, ..."}``,
     plus whether rooms left out are furnished automatically."""
     out: dict[str, Any] = {"auto": bool((spec or {}).get("auto"))}
+    if (spec or {}).get("styles"):
+        out["styles"] = spec["styles"]
     for room, items in ((spec or {}).get("rooms") or {}).items():
         out[room] = items
     return out
@@ -1274,6 +1470,17 @@ def _shower(m, W, D, H, c, o):
     box(m, metal, -0.04, 0.04, 1.0, 1.1, -D / 2, -D / 2 + 0.03)
 
 
+def _dishwasher(m, W, D, H, c, o):
+    """Under-counter: toe kick, the door (front toward +z) with its controls strip and
+    bar handle, and a countertop over it so one standing alone still looks finished."""
+    front, top = c["main"], c.get("top", "#e6e1d8")
+    box(m, "#2a2a2a", -W / 2 + 0.02, W / 2 - 0.02, 0, 0.1, -D / 2, D / 2 - 0.06)
+    box(m, front, -W / 2, W / 2, 0.1, H - 0.04, -D / 2, D / 2)
+    box(m, _shade(front, 0.82), -W / 2 + 0.01, W / 2 - 0.01, H - 0.14, H - 0.05, D / 2, D / 2 + 0.006)
+    box(m, "#7d8287", -W / 2 + 0.07, W / 2 - 0.07, H - 0.2, H - 0.18, D / 2 + 0.006, D / 2 + 0.04)
+    box(m, top, -W / 2, W / 2, H - 0.04, H, -D / 2, D / 2 + 0.02)
+
+
 def _washer(m, W, D, H, c, o):
     white = c["main"]
     box(m, white, -W / 2, W / 2, 0, H, -D / 2, D / 2)
@@ -1372,7 +1579,7 @@ BUILDERS = {
     "console": _console, "desk": _desk, "bed": _bed, "crib": _crib, "nightstand": _nightstand,
     "dresser": _dresser, "wardrobe": _wardrobe, "bookshelf": _bookshelf, "tv_stand": _tv_stand,
     "cabinet": _cabinet, "piano": _piano, "counter": _counter, "island": _island, "fridge": _fridge,
-    "stove": _stove, "toilet": _toilet, "vanity": _vanity, "bathtub": _bathtub, "shower": _shower,
+    "stove": _stove, "dishwasher": _dishwasher, "toilet": _toilet, "vanity": _vanity, "bathtub": _bathtub, "shower": _shower,
     "washer": _washer, "rug": _rug, "lamp": _lamp, "potted_plant": _potted_plant, "custom": _custom,
 }
 
@@ -1391,8 +1598,8 @@ def piece_mesh(builder: str, W: float, D: float, H: float, colors: tuple, option
 _INWARD = {"front": (0.0, 1.0), "back": (0.0, -1.0), "left": (1.0, 0.0), "right": (-1.0, 0.0)}
 _OPPOSITE = {"front": "back", "back": "front", "left": "right", "right": "left"}
 # A kitchen run: these stand flush against each other, without room to walk between.
-_RUN = {"counter", "fridge", "stove"}
-_KITCHEN = {"counter", "island", "fridge", "stove"}  # what a kitchen style draws
+_RUN = {"counter", "fridge", "stove", "dishwasher"}
+_KITCHEN = {"counter", "island", "fridge", "stove", "dishwasher"}  # what a kitchen style draws
 # Pieces that go against a wall even when the plan says where (they need one behind them).
 _WALL_BUILDERS = {"sofa", "sectional", "bed", "crib", "dresser", "wardrobe", "bookshelf", "tv_stand", "cabinet",
                   "piano", "counter", "fridge", "stove", "toilet", "vanity", "bathtub", "washer", "console", "desk"}
@@ -1603,15 +1810,17 @@ def _size(item: dict, piece: Piece, space: RoomSpace) -> tuple[float, float, flo
     return max(0.2, W), max(0.1, D), max(0.01, H)
 
 
+_WOODEN = {"table", "round_table", "coffee_table", "side_table", "console", "desk", "nightstand", "dresser",
+           "wardrobe", "bookshelf", "cabinet", "bench", "chair", "stool", "tv_stand"}
+
+
 def _colors(item: dict, piece: Piece) -> tuple:
     """The colors a piece is drawn in, as a hashable tuple: ``main`` (upholstery,
     bedding, cabinets) and ``wood`` (frames, legs, tabletops)."""
     named = _color_word(item.get("name")) if item.get("name") else None
     wood = item.get("wood") or WOOD
     main = item.get("color") or named or piece.color
-    wooden = piece.builder in ("table", "round_table", "coffee_table", "side_table", "console", "desk",
-                               "nightstand", "dresser", "wardrobe", "bookshelf", "cabinet", "bench", "chair",
-                               "stool", "tv_stand")
+    wooden = piece.builder in _WOODEN
     if wooden:
         # A wooden piece's color is its wood (a "white dresser" is painted white).
         wood = item.get("color") or named or item.get("wood") or piece.color
@@ -1629,12 +1838,14 @@ class Furnishing:
     """Collects the furniture of a house: shared meshes with their instances, the
     photo models, and notes about what did not fit."""
 
-    def __init__(self, models: list[dict] | None, styles: list[dict] | None = None):
+    def __init__(self, models: list[dict] | None, styles: list[dict] | None = None,
+                 room_styles: list[dict] | None = None):
         self.meshes: dict[str, dict] = {}
         self.pieces: list[dict] = []
         self.models: list[dict] = []
         self.photo_models = models or []
         self.styles = styles or []
+        self.room_styles = room_styles or []
         self.room_name = ""  # the room being furnished, for each piece's ``ref``
         self.notes: list[str] = []
         self.triangles = 0
@@ -1672,6 +1883,11 @@ class Furnishing:
             (s for s in self.styles if name_key(s["name"]) and (
                 re.search(rf"\b{re.escape(name_key(s['name']))}\b", key) or re.search(rf"\b{re.escape(key)}\b", name_key(s["name"])))),
             key=lambda s: len(name_key(s["name"])), default=None)
+
+    def room_style(self, name: Any) -> dict | None:
+        """The saved room style ``name`` calls for, by its exact name (any case or spacing)."""
+        key = name_key(name)
+        return next((s for s in self.room_styles if key and name_key(s["name"]) == key), None)
 
     def add(self, room_id: int, item: dict, piece: Piece, W: float, D: float, H: float,
             cx: float, cz: float, yaw: float, options: tuple = (), photo: bool = True):
@@ -1955,7 +2171,7 @@ def _counter_options(space: RoomSpace, side: str, cx: float, cz: float, W: float
         below > 0 and on_wall(kz0, kz1, kx0, kx1) and ((kx0 < hi and lo < kx1) if along_x else (kz0 < hi and lo < kz1))
         for kx0, kx1, kz0, kz1, below in space.keep_clear
     )
-    fridge = bool(item.get("auto")) and W >= 3.2
+    fridge = bool(item.get("auto")) and W >= 3.2 and not any(PIECES[it["type"]].builder == "fridge" for it in items)
     run = W - (0.9 if fridge else 0)
     stove = any(PIECES[it["type"]].builder == "stove" for it in items)
     sink = not any(p.piece.builder in ("counter", "island") and dict(p.options).get("sink") for p in space.placed)
@@ -1965,20 +2181,48 @@ def _counter_options(space: RoomSpace, side: str, cx: float, cz: float, W: float
 
 
 def _styled(item: dict, style: dict | None) -> dict:
-    """A kitchen piece in a saved kitchen style: its cabinet and countertop colours (a
-    colour of its own wins), and a stove or fridge with nothing named is the style's
-    photo model."""
+    """A piece in a kitchen drawn in a saved kitchen style: kitchen pieces take its
+    cabinet and countertop colours (a colour of its own wins), and any plain piece of a
+    type the style has a photo model for (stove, fridge, dishwasher, kitchen table…) is
+    that model."""
     builder = PIECES[item["type"]].builder
-    if not style or builder not in _KITCHEN:
+    if not style:
         return item
-    out = {**item, "kitchen": style}
+    out = {**item, "kitchen": style} if builder in _KITCHEN else dict(item)
     if builder in ("counter", "island"):
         out.setdefault("color", style["cabinet"])
-    out.setdefault("top", style["top"])
-    model_id = style.get(f"{builder}_model_id")
+    if builder in _KITCHEN:
+        out.setdefault("top", style["top"])
+    model_id = (style.get("models") or {}).get(item["type"]) or style.get(f"{builder}_model_id")
     # A name that only says what it is ("stove": the AI names pieces so) is no name of a model.
     generic = name_key(item.get("name")) in ("", name_key(item["type"]), name_key(PIECES[item["type"]].label))
-    if builder in ("stove", "fridge") and model_id and generic and "model_id" not in item:
+    if model_id and generic and "model_id" not in item:
+        out["model_id"] = model_id
+    return out
+
+
+# Which room-style colour each piece takes as its own (room_style_service).
+_ROOM_STYLE_COLOR = {"sofa": "upholstery", "sectional": "upholstery", "office_chair": "upholstery",
+                     "armchair": "accent", "bed": "bedding", "rug": "rug", "vanity": "vanity"}
+
+
+def _room_styled(item: dict, style: dict | None) -> dict:
+    """A piece in a saved room style: the style's colour for its kind of piece and its
+    wood finish, and a plain piece of a type the style has a photo model for is that
+    model. What the plan says of the piece itself ("a navy sofa", "my oak desk") wins."""
+    builder = PIECES[item["type"]].builder
+    if not style or builder in _KITCHEN:
+        return item
+    out = dict(item)
+    own = bool(item.get("color")) or bool(item.get("name") and _color_word(item["name"]))
+    color = style.get(_ROOM_STYLE_COLOR.get(builder, ""))
+    if color and not own:
+        out["color"] = color
+    if style.get("wood") and not item.get("wood") and not (own and builder in _WOODEN):
+        out["wood"] = style["wood"]
+    model_id = (style.get("models") or {}).get(item["type"])
+    generic = name_key(item.get("name")) in ("", name_key(item["type"]), name_key(PIECES[item["type"]].label))
+    if model_id and generic and "model_id" not in item:
         out["model_id"] = model_id
     return out
 
@@ -2001,11 +2245,12 @@ def _model_size(model: dict, item: dict, H: float) -> tuple[float, float, float]
     return (mz, mx, h) if model.get("turn") in (90, 270) else (mx, mz, h)
 
 
-def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict]):
-    """Place ``items`` in ``space`` and add them to ``f``."""
+def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict], room_style: dict | None = None):
+    """Place ``items`` in ``space`` and add them to ``f``; ``room_style`` is the saved
+    room style the room is drawn in (``f.room_style``)."""
     # One kitchen style for the room: the first piece that names one.
     style = next((st for st in (f.kitchen_style(it.get("style")) for it in items if it.get("style")) if st), None)
-    items = [_styled(it, style) for it in items]
+    items = [_room_styled(_styled(it, style), room_style) for it in items]
     expanded: list[dict] = []
     for item in items:
         for _ in range(item.get("count", 1) if PIECES[item["type"]].builder not in ("stool",) else 1):
@@ -2071,6 +2316,9 @@ def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict
             if placed is None:
                 f.notes.append(f"No free corner for the stove in {space.name}")
                 continue
+            if placed.corner != item["corner"] and item["corner"] != "any":
+                f.notes.append(f"The {item['corner']} corner of {space.name} is blocked: the stove is in the "
+                               f"{placed.corner} corner")
         elif piece.builder in ("table", "round_table", "island"):
             W0, D0 = W, D
             round_ = piece.builder == "round_table"
@@ -2288,11 +2536,12 @@ def _place_counter(space: RoomSpace, item: dict, piece: Piece, D: float, H: floa
 def _place_corner_stove(space: RoomSpace, item: dict, piece: Piece, H: float,
                         range_w: float = RANGE_W) -> Placed | None:
     """A range across a corner (``item["corner"]``, or the first free one), in a
-    square of counter that the runs on both walls butt against."""
+    square of counter that the runs on both walls butt against. A named corner that is
+    blocked (on a wall open to the next room) gives way to the first free one."""
     L = _corner_size(range_w)
     corners = {"front-left": (space.x0, space.z0), "front-right": (space.x1, space.z0),
                "back-left": (space.x0, space.z1), "back-right": (space.x1, space.z1)}
-    names = [item["corner"]] if item.get("corner") in corners else list(corners)
+    names = list(dict.fromkeys([item.get("corner"), *corners] if item.get("corner") in corners else corners))
     for name in names:
         x, z = corners[name]
         sx, sz = (1 if x == space.x0 else -1), (1 if z == space.z0 else -1)
@@ -2402,6 +2651,7 @@ def build_furniture(
     models: list[dict] | None = None,
     styles: list[dict] | None = None,
     blocked: list[dict] | None = None,
+    room_styles: list[dict] | None = None,
 ) -> tuple[dict | None, list[str]]:
     """Furniture for every room, metres (the headset scales it).
 
@@ -2409,13 +2659,15 @@ def build_furniture(
     window and opened-up wall cut in the walls, ``models`` the finished photo models
     of kind "furniture", ``styles`` the saved kitchen styles
     (``kitchen_style_service.ready_styles``), ``blocked`` floor nothing may stand on
-    (stairs, the hole they come up through). Returns ``({"meshes", "pieces", "models"}, notes)``, or
+    (stairs, the hole they come up through), ``room_styles`` the saved room styles
+    (``room_style_service.ready_styles``) that ``spec["styles"]`` names. Returns ``({"meshes", "pieces", "models"}, notes)``, or
     ``(None, [])`` when the plan has no furniture.
     """
     if not spec or not rooms:
         return None, []
     listed = {k.strip().lower(): v for k, v in (spec.get("rooms") or {}).items()}
-    f = Furnishing(models, styles)
+    styled = {k.strip().lower(): v for k, v in (spec.get("styles") or {}).items()}
+    f = Furnishing(models, styles, room_styles)
     counts: dict[str, int] = {}
     for room in rooms:
         name = room["name"]
@@ -2440,7 +2692,10 @@ def build_furniture(
                 space.placed.append(Placed({"type": "custom"}, PIECES["custom"], w, d, 3.0,
                                            (r["x0"] + r["x1"]) / 2, (r["z0"] + r["z1"]) / 2, 0.0))
         before = len(f.pieces) + len(f.models)
-        furnish_room(f, room["id"], space, items)
+        room_style = f.room_style(styled.get(name.strip().lower()))
+        if styled.get(name.strip().lower()) and room_style is None:
+            f.notes.append(f"No room style called '{styled[name.strip().lower()]}' for {name}")
+        furnish_room(f, room["id"], space, items, room_style)
         counts[name] = len(f.pieces) + len(f.models) - before
     if not counts and not f.notes:
         return None, []

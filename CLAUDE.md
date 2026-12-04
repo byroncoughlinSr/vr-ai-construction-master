@@ -323,19 +323,44 @@ colours and the appliance `model_id`, `_style_options` adds the mesh options, wh
 drawn and stretch; only appliances are photo models. A corner stove with a photo model is cut to the model's width
 (`_corner_size(range_w)`), draws only the cabinet round it plus a wall cabinet over the model's top, and the model stands on
 the diagonal (`corner_stove_spot`). `build_furniture(..., styles)` gets `ready_styles(db)` through `geometry_for_plan` /
-`build_geometry_from_rooms(kitchen_styles=)`; `site_summary` lists the names as `kitchen_styles`. The refine route runs the
+`build_geometry_from_rooms(kitchen_styles=)`; `site_summary` lists the names as `kitchen_styles`. **Style items** (both kinds): a style holds any number of `items` `[{type, model_id, count}]` (any `PIECES` type,
+`clean_style_items`; the dashboard's `StyleItems.vue` "+ Add item"). A kitchen style's `stove_model_id`/`fridge_model_id` and a
+room style's `models` are derived from them (older styles are converted on read). When a refine newly puts a style on a room,
+`with_style_items` (refine route) writes the items the room lacks into its list (an auto room's list written out first), so a
+later change can remove one; at build time every plain piece of an item's type is drawn as its model (`_styled` / `_room_styled`).
+There is a `dishwasher` piece (under-counter, part of `_RUN`; it is placed on its own, not cut into a counter run). **Per-room
+furniture on the dashboard**: `GET /projects/{id}/furniture` (`floor_plan_service.room_furniture`: each room's items, auto rooms
+shown with their `auto_items`, sized from the built layout by `_sized_rooms` since tree plans' rooms have no size; plus piece
+types and style names) and `PUT /projects/{id}/furniture/room {room, items?, style?, kitchen_style?, reset?}`
+(`set_room_furniture`, in place; a style sent runs `with_style_items`, `reset` drops the room's list) → `RoomFurniture.vue`
+under the plan in `FloorPlanView` (redraws via `redraw`, reloads on `furnitureRefresh`). The refine route runs the
 AI's furniture through `with_named_style`: it adds the style a request names when the AI left it out, and drops an `auto`
 the request didn't ask for (Groq sent `"auto": false` with a kitchen change). In a kitchen with a corner/between run, the
 island is placed after the runs. A `between` counter with a `width` sets the gap: `_run_end` stands the far piece (fridge) that far
 along the corner piece's wall, whatever wall the AI named for it. In such a kitchen another counter goes on along the run's
 walls first (the AI's wall or width for it are guesses: Groq said "front", 4 ft, for "cabinets on the other side of the
 fridge", where 3 ft fit), and `_place_counter` tries lengths in 0.1 m steps.
+
+**Room styles** (`services/room_style_service.py`, table `room_styles` with a `room_type` living|family|dining|bedroom|office|
+bathroom, routes `/api/v1/room-styles`, the "Room styles" card on the furniture page, `components/furniture/RoomStyles.vue`
+with its `RoomVignette.vue` preview): the kitchen styles' counterpart for the other rooms. A style is colours (`upholstery`
+sofas/sectionals/desk chair, `accent` armchairs/recliners, `wood`, `rug`, `bedding`, `vanity`; null keeps the piece's own),
+paint (`wall_color`, `accent_wall_color` + `accent_wall_side`, `ceiling_color`) and its `items` (see Style items above; `models`
+`{piece type: furniture model id}` is derived from them, `MODEL_PIECES` only orders the dashboard's choices). A room gets one through the furniture spec's `"styles": {room: style name}` (cleaned by
+`furniture_spec`, merged/renamed/pruned with the rooms; `""` in a change takes it off), not on items. `furnish_room(...,
+room_style)` runs `_room_styled` after `_styled`: a piece's own colour or colour word wins; a plain piece (generic name) gets the
+style's photo model. `with_style_paint` (vr_paint) fills each styled room's missing paint fields before `build_paint`.
+`room_styles=` goes through `geometry_for_plan` / `build_geometry_from_rooms` / `_build_storey` / `build_furniture`;
+`site_summary` lists `room_styles` as `{name, room}`; the refine route runs `with_named_room_style` (the rooms the request
+names, else every room of the style's kind, a family style preferring a room called "family").
 **Changing pieces**: a counter takes `sink`/`range`/`uppers` true|false and an island `sink` (`_FEATURES`, over what
 `_counter_options` would choose); `seats` sets stools/chairs; a piece with `x`/`z` may have `rotation` (degrees, the
 geometry's yaw: 0 front toward +z/back, 90 left, 180 street, 270 right) and is placed by `_place_exact` at any angle.
 **Grab and move**: every piece built from a plan item has `ref: {room, item, width, depth, auto?}` (stools that come with
-an island don't). `FurnitureBuilder.kt` makes such a piece `Grabbable` (its first colour group is the handle, the rest
-`TransformParent`ed to it); `poll()` each frame notices one let go, stands it upright on its floor and reports it;
+an island don't). `FurnitureBuilder.kt` makes such a piece `Grabbable` (the handle is an invisible box round the whole
+mesh, `Hittable(LineTest_IgnoreVisible)`, its colour groups `TransformParent`ed to it); `poll()` each frame notices one let
+go, stands it upright on its floor and reports it (a tap — let go within `TAP_MS`, moved < `TAP_M` — turns it 90° in place
+instead, since `PIVOT_Y` only swings it to face the hand); a right pinch aimed at a piece is not A;
 `ImmersiveActivity` sends `PUT /projects/{id}/furniture/move {ref, x, z, yaw}` (world metres) →
 `floor_plan_service.move_furniture` → `vr_furniture.move_piece`: saved on the current version in place, in the room on
 the same floor it now stands in (an auto room's list is written out first, one of a `count` split off, `place`/`corner`/
@@ -363,7 +388,20 @@ only auto furniture) goes to `geometry.notes`. Headset side: `FurnitureBuilder.k
   person) × `SCALE` above the floor, measured from the real head height at that moment (sitting or
   standing gives the same view); walking keeps that lift and follows `HouseGenerator.floorLevelAt`
   (floor inside, the yard's `GROUND_TOP` outside). Panels go through `panelY(y)` so they keep their height
-  relative to the head; `clearHouse` drops the lift.
+  relative to the head; `clearHouse` drops the lift. To move the view without turning it, pass `headYaw()` (the head's
+  `toEuler().y`, as the SDK's own `setViewOrigin(x, y, z)` / `updateViewOrigin` do) as `setViewOrigin`'s rotation, and
+  `headYaw() + deg` to turn: passing back `getViewSceneRotation()` spun the view ~160° on every teleport.
+- **Hands** (no controllers needed — the Meta VR Start competition and Meta VR Glasses require it): the manifest
+  asks for `HAND_TRACKING`; `ConstructionInputSystem` sees `left_hand`/`right_hand` attachments and `handButtons` turns
+  them into controller bits, so the voice flow runs unchanged. Right pinch = A (hold to speak; on the confirm/review
+  screens a pinch aimed at a panel, and anywhere a pinch aimed at the dashboard, only presses its HTML button), right thumb tap = B (retry/edit, never clears the
+  house), left pinch = teleport where the left hand points, held `HAND_HOLD_MS` in a saved house = the grip (speak a
+  change); left thumb swipes (`MicrogesturesSystem`, a local `Microgestures` entity) turn `HAND_TURN_DEG`, step
+  `HAND_STEP_M`, go back to the panels (back); left thumb tap = x-ray. A left pinch dragged sideways (`HAND_DRAG_TURN_M`, 15 cm) and let go turns that way
+  instead of teleporting, and one pulled back toward the body that far goes back to the panels, since a Quest 2 reports no
+  thumb gestures. The SDK registers `MicrogesturesSystem` itself: find it, a second one throws and aborts `onCreate`. `usingHands` + `hint(controller, hands)` pick the
+  words on the panels. A pinch reports as A/X (some runtimes also set the trigger bit, so both are read). Thumb
+  gestures may not exist on Quest 2: everything but stepping and x-ray also works by pinching.
 - `ProgressBar.kt` — two-entity (background + fill) VR progress bar driven by the image-progress WS.
 - `PanelActivity.kt` — WebView-backed confirmation/info panels (HTML rendered in VR).
 - Networking is OkHttp (HTTP + WebSocket).

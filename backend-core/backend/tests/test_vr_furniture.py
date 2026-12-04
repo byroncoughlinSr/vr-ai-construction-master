@@ -481,3 +481,33 @@ def test_the_corner_stove_mesh_fills_the_corner_and_faces_out_of_it():
     burners = m.groups["#3b3b3b"]
     # Burners toward the room (+x, +z in the piece), not in the corner (-x, -z).
     assert sum(p[0] + p[2] for p in burners) / len(burners) > 0
+
+
+def test_a_style_newly_put_on_a_room_brings_its_items():
+    from app.services.vr_furniture import with_style_items, furniture_spec
+
+    rooms = [{"name": "Kitchen", "dimensions": {"length": 14, "width": 13}},
+             {"name": "Living Room", "dimensions": {"length": 16, "width": 14}}]
+    kitchen = [{"name": "Farmhouse", "items": [{"type": "dishwasher", "model_id": None, "count": 1},
+                                               {"type": "counter", "model_id": None, "count": 1}]}]
+    living = [{"name": "Coastal", "items": [{"type": "piano", "model_id": 3, "count": 1}]}]
+    current = {"auto": True}
+    change = furniture_spec({"rooms": {"Kitchen": [{"type": "counter", "style": "Farmhouse"}]},
+                             "styles": {"Living Room": "Coastal"}})
+    out = with_style_items(change, current, rooms, kitchen, living)
+    assert [i["type"] for i in out["rooms"]["Kitchen"]] == ["counter", "dishwasher"]  # the counter isn't doubled
+    living_items = [i["type"] for i in out["rooms"]["Living Room"]]
+    assert living_items[0] == "sofa" and living_items[-1] == "piano"  # auto furniture written out, plus the piano
+
+    # Already on the room: a change that takes the dishwasher out keeps it out.
+    current = {"rooms": out["rooms"], "styles": {"Living Room": "Coastal"}}
+    again = furniture_spec({"rooms": {"Kitchen": [{"type": "counter", "style": "Farmhouse"}]}})
+    assert [i["type"] for i in with_style_items(again, current, rooms, kitchen, living)["rooms"]["Kitchen"]] == ["counter"]
+
+
+def test_a_dishwasher_is_furniture():
+    from app.services.vr_furniture import find_piece, clean_style_items
+
+    assert find_piece("a stainless dish washer", "kitchen") == "dishwasher"
+    assert clean_style_items(["dishwasher", {"type": "Fridge", "model_id": "4"}]) == [
+        {"type": "dishwasher", "model_id": None, "count": 1}, {"type": "refrigerator", "model_id": 4, "count": 1}]

@@ -28,10 +28,13 @@ import com.meta.spatial.core.SystemBase
 import com.meta.spatial.core.Vector3
 import com.meta.spatial.okhttp3.OkHttpAssetFetcher
 import com.meta.spatial.runtime.ButtonBits
+import com.meta.spatial.runtime.MicrogestureBits
 import com.meta.spatial.runtime.NetworkedAssetLoader
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.AvatarAttachment
 import com.meta.spatial.toolkit.Controller
+import com.meta.spatial.toolkit.Microgestures
+import com.meta.spatial.toolkit.MicrogesturesSystem
 import com.meta.spatial.toolkit.Followable
 import com.meta.spatial.toolkit.FollowableType
 import com.meta.spatial.toolkit.Grabbable
@@ -87,8 +90,8 @@ class ImmersiveActivity : AppSystemActivity() {
     private var roomWebSocket: WebSocket? = null
     private var generationWebSocket: WebSocket? = null
     private var progressBar: VRProgressBar? = null
-    private var dashboardWebView: WebView? = null
-    private var dashboardPanelEntity: Entity? = null
+    private var promptWebView: WebView? = null
+    private var promptPanelEntity: Entity? = null
     private var webPanelEntity: Entity? = null
 
     // Two-prompt voice flow: prompt 1 generates the walkable VR floor plan,
@@ -120,6 +123,17 @@ class ImmersiveActivity : AppSystemActivity() {
     // The origin until a floor plan is built, then the player's spawn point, so the
     // prompt-2 UI appears in front of the player inside the house.
     private var panelAnchor = Vector3(0f, 0f, 0f)
+
+    /**
+     * The view rotation (degrees) that turns the way the player faced at startup to -z,
+     * where the panels are: the headset's own forward is wherever it was last recentred,
+     * so without it the panels can start behind the player. Every reset of the facing
+     * (spawn, back to the panels) uses it instead of 0. Found by [alignFacing].
+     */
+    private var facingYaw = 0f
+    private var facingStep = 0  // 0 waiting for tracking, 1 turned and checking, 2 done
+    private var facingFrames = 0
+    private var facingOffset = 0f
     // Watchdog for the image-generation WebSocket: if the socket goes silent (backend
     // died, message lost) we must not sit in GENERATING_IMAGE forever — that state
     // blocks all controller input, so the only way out would be force-quitting.
@@ -155,6 +169,11 @@ class ImmersiveActivity : AppSystemActivity() {
     private var houseGenerator: HouseGenerator? = null
 
     private var locomotionEnabled = false
+    /**
+     * Tracked hands are in use, not controllers: the panels name the hand gestures
+     * (``hint``). Set by the input system from whichever pair is active.
+     */
+    @Volatile private var usingHands = false
     private var xrayEnabled = false
     private var roomLabelsVisible = false
     private val roomLabelEntities = mutableListOf<Entity>()
@@ -187,6 +206,17 @@ class ImmersiveActivity : AppSystemActivity() {
         // Left-stick walking speed (m/s): a brisk walk, enough to get round a large
         // house to the back yard (the house is at its real size, HouseGenerator.SCALE).
         private const val WALK_SPEED = 1.5f
+        // Hands: a left pinch held this long (ms) records a change instead of teleporting.
+        // Long enough to aim a teleport while pinching (400 ms turned aimed teleports into recordings).
+        private const val HAND_HOLD_MS = 1000L
+        // Hands: a left thumb swipe turns this far (degrees) or steps this far ahead (m).
+        private const val HAND_TURN_DEG = 45f
+        private const val HAND_STEP_M = 1.0f
+        /** A left pinch dragged this far sideways turns instead of teleporting (Quest 2 has no thumb swipes). */
+        private const val HAND_DRAG_TURN_M = 0.15f
+        /** A drag or pull takes at least this long (ms) and moves the hand no more than this (m): else a teleport / a tracking jump. */
+        private const val HAND_DRAG_MIN_MS = 250L
+        private const val HAND_DRAG_MAX_M = 0.6f
         // Right-trigger teleport: furthest point on the ground that can be aimed at (m).
         private const val TELEPORT_RANGE = 40f
         // How far a controller ray looks for a panel before treating a trigger/grip
@@ -354,7 +384,7 @@ class ImmersiveActivity : AppSystemActivity() {
             transcribing = false
             voiceState = readyStateFor(phase)
             showPanel()
-            dashboardWebView?.let { loadVoiceRetryHtml(it, phase, reason) }
+            promptWebView?.let { loadVoiceRetryHtml(it, phase, reason) }
         }
     }
 
@@ -365,7 +395,7 @@ class ImmersiveActivity : AppSystemActivity() {
             PHASE_REFINE -> "the change to the floor plan"
             else -> "how the house should look"
         }
-        val button = if (phase == PHASE_REFINE) "the grip" else "A"
+        val button = if (phase == PHASE_REFINE) hint("the grip", "a left-hand pinch") else hint("A", "a right-hand pinch")
         val step = if (phase == PHASE_REFINE) "Change the floor plan" else "Step $phase of 2"
         val html = """
             <!DOCTYPE html><html>
@@ -422,7 +452,7 @@ class ImmersiveActivity : AppSystemActivity() {
         dismissProgressBar(2000)
         voiceState = VoiceState.READY_FOR_PROMPT2
         showPanel()
-        dashboardWebView?.let { loadErrorHtml(it, reason) }
+        promptWebView?.let { loadErrorHtml(it, reason) }
     }
 
     private fun loadErrorHtml(wv: WebView, reason: String) {
@@ -435,7 +465,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:26px;color:#EF5350;margin-bottom:12px;">⚠️ Generation failed</p>
               <p style="font-size:16px;color:#AAAAAA;text-align:center;margin-bottom:20px;">$safe</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and speak to try again.
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and speak to try again.
               </p>
             </body></html>
         """.trimIndent()
@@ -497,7 +527,7 @@ class ImmersiveActivity : AppSystemActivity() {
                                     } else {
                                         voiceState = VoiceState.READY_FOR_PROMPT2
                                         showPanel()
-                                        dashboardWebView?.let { loadPrompt2Html(it) }
+                                        promptWebView?.let { loadPrompt2Html(it) }
                                     }
                                 }, 1500)
                             }
@@ -534,18 +564,18 @@ class ImmersiveActivity : AppSystemActivity() {
         voiceState = confirmingStateFor(phase)
         pendingConfirmationText = text
 
-        val wv = dashboardWebView
+        val wv = promptWebView
         if (wv != null) {
             pendingConfirmationText = null
             loadConfirmationHtml(text, phase)
             return
         }
 
-        Log.w(TAG, "⚠️ dashboardWebView not ready — polling every 500ms | text='$text'")
-        pollForDashboardWebView(phase)
+        Log.w(TAG, "⚠️ promptWebView not ready — polling every 500ms | text='$text'")
+        pollForPromptWebView(phase)
     }
 
-    private fun pollForDashboardWebView(phase: Int) {
+    private fun pollForPromptWebView(phase: Int) {
         val handler = android.os.Handler(Looper.getMainLooper())
         var attempts = 0
         val expectedState = confirmingStateFor(phase)
@@ -561,23 +591,23 @@ class ImmersiveActivity : AppSystemActivity() {
                 return
             }
 
-            val wv = dashboardWebView
+            val wv = promptWebView
             if (wv != null) {
                 pendingConfirmationText = null
-                Log.i(TAG, "✅ Poll found dashboardWebView ready (attempt $attempts) — showing confirmation")
+                Log.i(TAG, "✅ Poll found promptWebView ready (attempt $attempts) — showing confirmation")
                 loadConfirmationHtml(text, phase)
                 return
             }
 
             attempts++
             if (attempts >= 20) {
-                Log.e(TAG, "❌ Timed out waiting for dashboardWebView after ${attempts * 500}ms — panel { } never fired. Check that panel entity is in scene and ui_example.xml is correct.")
+                Log.e(TAG, "❌ Timed out waiting for promptWebView after ${attempts * 500}ms — panel { } never fired. Check that panel entity is in scene and ui_example.xml is correct.")
                 voiceState = readyStateFor(phase)
                 pendingConfirmationText = null
                 return
             }
 
-            Log.d(TAG, "⏳ Poll attempt $attempts — dashboardWebView still null, retrying in 500ms")
+            Log.d(TAG, "⏳ Poll attempt $attempts — promptWebView still null, retrying in 500ms")
             handler.postDelayed({ poll() }, 500)
         }
 
@@ -605,8 +635,8 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:26px;padding:16px;background:#2A2A4E;border-radius:8px;
                         width:100%;text-align:center;box-sizing:border-box;margin-bottom:20px;">$safe</p>
               <p style="color:#64B5F6;font-size:16px;margin-bottom:24px;text-align:center;">
-                <strong style="color:white;">Button A</strong> to confirm •
-                <strong style="color:white;">Button B</strong> to retry
+                <strong style="color:white;">${hint("Button A", "Pinch (right hand)")}</strong> to confirm •
+                <strong style="color:white;">${hint("Button B", "Tap your right thumb")}</strong> to retry
               </p>
               <div style="display:flex;gap:16px;width:100%;">
                 <button onclick="try { Android.retry(); } catch(e) { console.log('Retry error: ' + e); }"
@@ -621,7 +651,7 @@ class ImmersiveActivity : AppSystemActivity() {
             </body></html>
         """.trimIndent()
 
-        dashboardWebView?.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+        promptWebView?.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
         Log.i(TAG, "📋 Confirmation HTML loaded (phase $phase) | text='$text'")
     }
 
@@ -634,7 +664,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:28px;color:#64B5F6;margin-bottom:16px;">🏗️ Construction Quest</p>
               <p style="font-size:14px;color:#64B5F6;margin:0 0 8px;">Step 1 of 2 — Floor Plan</p>
               <p style="font-size:20px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and describe the floor plan —
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and describe the floor plan —
                 rooms, layout, size.
               </p>
             </body></html>
@@ -657,12 +687,12 @@ class ImmersiveActivity : AppSystemActivity() {
     }
 
     private fun hidePanel() {
-        dashboardPanelEntity?.setComponent(Visible(false))
+        promptPanelEntity?.setComponent(Visible(false))
         Log.i(TAG, "👁️ Panel hidden")
     }
     
     private fun showPanel() {
-        dashboardPanelEntity?.setComponent(Visible(true))
+        promptPanelEntity?.setComponent(Visible(true))
         Log.i(TAG, "👁️ Panel shown")
     }
 
@@ -704,7 +734,7 @@ class ImmersiveActivity : AppSystemActivity() {
 
                     // The prompt panel came along, so prompt 2 is asked from inside the house.
                     showPanel()
-                    dashboardWebView?.let { loadPrompt2Html(it) }
+                    promptWebView?.let { loadPrompt2Html(it) }
                     voiceState = VoiceState.READY_FOR_PROMPT2
                 }
 
@@ -734,7 +764,7 @@ class ImmersiveActivity : AppSystemActivity() {
         val spawnPos = houseGenerator?.buildFromGeometry(geometry)
         Log.i(TAG, "🏠 House built. Spawn: $spawnPos")
         if (spawnPos != null) {
-            placeViewer(spawnPos.x, spawnPos.z, 0f)
+            placeViewer(spawnPos.x, spawnPos.z, facingYaw)
         }
         locomotionEnabled = true
         if (!roomLabelsVisible) toggleRoomLabels()
@@ -779,8 +809,10 @@ class ImmersiveActivity : AppSystemActivity() {
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val details = buildList {
             currentFloorPlanVersion?.let { add("Floor plan v$it") }
-            if (currentProjectId != null) add("Hold grip to change the house or yard")
-            add("Left trigger returns here")
+            if (currentProjectId != null) {
+                add(hint("Hold grip to change the house or yard", "Hold a left pinch to change the house or yard"))
+            }
+            add(hint("Left trigger returns here", "Swipe your left thumb back to return here"))
         }.joinToString(" • ")
         val html = """
             <!DOCTYPE html><html>
@@ -822,7 +854,7 @@ class ImmersiveActivity : AppSystemActivity() {
         dismissProgressBar(2000)
         voiceState = VoiceState.IDLE
         showPanel()
-        dashboardWebView?.let { loadErrorHtml(it, reason) }
+        promptWebView?.let { loadErrorHtml(it, reason) }
     }
 
     /**
@@ -914,7 +946,7 @@ class ImmersiveActivity : AppSystemActivity() {
                     dismissProgressBar(2000)
                     returnFromRefine()
                     showPanel()  // also while walking, so the error is seen
-                    dashboardWebView?.let { loadRefineHintHtml(it, "Could not change the floor plan") }
+                    promptWebView?.let { loadRefineHintHtml(it, "Could not change the floor plan") }
                     return@runOnUiThread
                 }
                 enterHouse(geometry)
@@ -928,7 +960,7 @@ class ImmersiveActivity : AppSystemActivity() {
                     ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
                     .orEmpty().filter { it.isNotBlank() }
                 if (notes.isNotEmpty()) showPanel()
-                dashboardWebView?.let { loadRefineHintHtml(it, null, notes) }
+                promptWebView?.let { loadRefineHintHtml(it, null, notes) }
             }
         }
     }
@@ -968,8 +1000,8 @@ class ImmersiveActivity : AppSystemActivity() {
                   <p style="font-size:24px;color:#FFB74D;margin-bottom:12px;">⚠️ Changed, but some of it didn't fit</p>
                   <ul style="font-size:18px;color:#DDDDDD;margin:0 0 16px;">$items</ul>
                   <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                    Hold the <strong style="color:white;">grip</strong> to try it another way, or
-                    <strong style="color:white;">A</strong> to describe the look.
+                    Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> to try it another way, or
+                    <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> to describe the look.
                   </p>
                 </body></html>
             """.trimIndent(), "text/html", "UTF-8", null)
@@ -983,8 +1015,8 @@ class ImmersiveActivity : AppSystemActivity() {
                          align-items:center;justify-content:center;height:100vh;box-sizing:border-box;">
               <p style="font-size:24px;color:#EF5350;margin-bottom:12px;">⚠️ $safe</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                The house is unchanged. Hold the <strong style="color:white;">grip</strong> to try
-                another change, or <strong style="color:white;">A</strong> to describe the look.
+                The house is unchanged. Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> to try
+                another change, or <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> to describe the look.
               </p>
             </body></html>
         """.trimIndent()
@@ -995,12 +1027,12 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "🔄 User retried — ready to record again")
         if (voiceState == VoiceState.CONFIRMING_REFINE) {
             returnFromRefine()
-            dashboardWebView?.let { loadRefineHintHtml(it, null) }
+            promptWebView?.let { loadRefineHintHtml(it, null) }
             return
         }
         val wasPrompt2 = voiceState == VoiceState.CONFIRMING_TEXT2
         voiceState = if (wasPrompt2) VoiceState.READY_FOR_PROMPT2 else VoiceState.IDLE
-        val wv = dashboardWebView ?: return
+        val wv = promptWebView ?: return
         if (wasPrompt2) loadPrompt2Html(wv) else loadIdleHtml(wv)
     }
 
@@ -1146,10 +1178,10 @@ class ImmersiveActivity : AppSystemActivity() {
                         showProgressBar()
                         armGenerationWatchdog()
                         connectGenerationWebSocket(generationId)
-                        dashboardWebView?.let { loadRenderingHtml(it) }
+                        promptWebView?.let { loadRenderingHtml(it) }
                     } else {
                         voiceState = VoiceState.READY_FOR_PROMPT2
-                        dashboardWebView?.let { loadPrompt2Html(it) }
+                        promptWebView?.let { loadPrompt2Html(it) }
                     }
                     val projectName = geometry.optString("project_name", "Project $projectId")
                     Log.i(TAG, "✅ Project loaded: '$projectName' (id=$projectId)")
@@ -1180,10 +1212,12 @@ class ImmersiveActivity : AppSystemActivity() {
         val note = if (gripNote) {
             "<p style=\"font-size:20px;color:#FFB74D;text-align:center;margin-top:24px;\">" +
                 "✋ Changes to the house or yard can be made once the picture is ready.<br>" +
-                "Accept it (A) or press B, then hold the right grip.</p>"
+                hint("Accept it (A) or press B, then hold the right grip.</p>",
+                    "Accept it (pinch) or tap your right thumb, then hold a left pinch.</p>")
         } else {
             "<p style=\"font-size:16px;color:#888888;text-align:center;margin-top:24px;\">" +
-                "Want to change the house or yard? Hold the right grip after the picture is ready.</p>"
+                "Want to change the house or yard? " +
+                hint("Hold the right grip", "Hold a left pinch") + " after the picture is ready.</p>"
         }
         val html = """
             <!DOCTYPE html><html>
@@ -1222,6 +1256,13 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "👁️ Eyes at ${"%.2f".format(EYE_HEIGHT_M)} m (head ${"%.2f".format(realHeight)} m, lift ${"%.2f".format(eyeLift)})")
     }
 
+    /**
+     * The rotation to pass to setViewOrigin to keep the view turned as it is: the head's yaw,
+     * as the SDK's own setViewOrigin(x, y, z) and updateViewOrigin pass it. Passing back
+     * getViewSceneRotation() instead turned the view about that angle on every teleport.
+     */
+    private fun headYaw(): Float = scene.getViewerPose().q.toEuler().y
+
     /** The floor under the player now (world units): the view origin less the eye lift. */
     private fun currentFloor(): Float = if (eyeLift == 0f) 0f else scene.getViewOrigin().y - eyeLift
 
@@ -1229,16 +1270,29 @@ class ImmersiveActivity : AppSystemActivity() {
     private fun panelY(y: Float): Float =
         y + if (eyeLift == 0f) 0f else eyeLift + (houseGenerator?.floorLevelAt(panelAnchor.x, panelAnchor.z) ?: 0f)
 
+    /** Frames until the head is logged after a teleport (diagnostics). */
+    private var teleportCheckFrames = 0
+
     private fun handleTeleportation(pose: Pose) {
         val forward = pose.forward()
-        if (forward.y >= 0f) return  // must aim downward toward floor
+        if (forward.y >= 0f) {  // must aim downward toward floor
+            Log.d(TAG, "🌀 Teleport skipped: aimed level or up")
+            return
+        }
         val t = -(pose.t.y - currentFloor()) / forward.y  // parametric distance to the floor the player is on
-        if (t < 0.3f || t > TELEPORT_RANGE) return  // too close or too far
+        if (t < 0.3f || t > TELEPORT_RANGE) {  // too close or too far
+            Log.d(TAG, "🌀 Teleport skipped: floor ${"%.1f".format(t)} m away")
+            return
+        }
         val tx = pose.t.x + forward.x * t
         val tz = pose.t.z + forward.z * t
         // Keep the way the player faces (snap turns), not reset it to 0; the eye
         // height is set again, so sitting down or standing up is evened out here.
-        placeViewer(tx, tz, scene.getViewSceneRotation())
+        val head = scene.getViewerPose()
+        Log.d(TAG, "🌀 Teleport: hand ${pose.t} fwd $forward | head ${head.t} fwd ${head.forward()} | " +
+            "origin ${scene.getViewOrigin()} rot ${scene.getViewSceneRotation()}")
+        placeViewer(tx, tz, headYaw())
+        teleportCheckFrames = 3
         Log.i(TAG, "🌀 Teleported to (${"%.1f".format(tx)}, ${"%.1f".format(tz)})")
     }
 
@@ -1263,6 +1317,17 @@ class ImmersiveActivity : AppSystemActivity() {
         return entity.hasComponent<Grabbable>() && entity !in nativeEntities.values
     }
 
+    private fun pointingAtFurniture(pose: Pose): Boolean {
+        val hit = scene.lineSegmentIntersect(pose.t, pose.t + pose.forward() * PANEL_REACH)?.entity ?: return false
+        return houseGenerator?.isFurnitureHandle(hit) == true
+    }
+
+    private fun pointingAtDashboard(pose: Pose): Boolean {
+        val web = webPanelEntity ?: return false
+        val hit = scene.lineSegmentIntersect(pose.t, pose.t + pose.forward() * PANEL_REACH)
+        return hit?.entity == web
+    }
+
     /**
      * Left stick: walk toward where the head faces (up/down) or sideways (left/right),
      * anywhere — through doorways, out into the yard and round the house. Walls do not
@@ -1284,11 +1349,67 @@ class ImmersiveActivity : AppSystemActivity() {
         val z = origin.z + (fz * ahead + fx * side) * step
         // Up or down a step when walking between the floors and the yard, and up the stairs.
         val floor = houseGenerator?.floorLevelAt(x, z, origin.y - eyeLift) ?: 0f
-        scene.setViewOrigin(x, floor + eyeLift, z, scene.getViewSceneRotation())
+        scene.setViewOrigin(x, floor + eyeLift, z, headYaw())
+    }
+
+    /**
+     * Turn the view once at startup so the player faces the panels (-z), whichever way
+     * the headset's forward points. The SDK's sign for the view rotation is checked a few
+     * frames later and flipped if the turn went the wrong way. Systems thread, each frame
+     * until done.
+     */
+    private fun alignFacing() {
+        if (facingStep >= 2) return
+        val look = scene.getViewerPose().forward()
+        val len = Math.sqrt((look.x * look.x + look.z * look.z).toDouble()).toFloat()
+        if (len < 0.3f) return  // not tracked yet, or looking at the floor
+        val fx = look.x / len
+        val fz = look.z / len
+        val o = scene.getViewOrigin()
+        if (facingStep == 0) {
+            if (++facingFrames < 45) return  // let tracking settle
+            // How far the look is turned from -z (0 = already facing the panels).
+            facingOffset = Math.toDegrees(Math.atan2(fx.toDouble(), -fz.toDouble())).toFloat()
+            facingYaw = facingOffset
+            scene.setViewOrigin(o.x, o.y, o.z, facingYaw)
+            facingStep = 1
+            facingFrames = 0
+            Log.i(TAG, "🧭 Startup facing ${"%.0f".format(facingOffset)}° from the panels: turning")
+            return
+        }
+        if (++facingFrames < 3) return
+        if (-fz < 0.7f) {  // turned the wrong way: the SDK's angle runs the other way round
+            facingYaw = -facingOffset
+            scene.setViewOrigin(o.x, o.y, o.z, facingYaw)
+        }
+        facingStep = 2
+        Log.i(TAG, "🧭 Facing the panels (view rotation ${"%.0f".format(facingYaw)}°)")
+    }
+
+    /** The words for a control on the panels: the button, or the hand gesture with hands. */
+    private fun hint(controller: String, hands: String): String = if (usingHands) hands else controller
+
+    /** Turn the player on the spot by [degrees] (a hand thumb swipe; the right stick snaps). */
+    private fun snapTurn(degrees: Float) {
+        val o = scene.getViewOrigin()
+        scene.setViewOrigin(o.x, o.y, o.z, headYaw() + degrees)
+        Log.i(TAG, "↪️ Turned ${degrees.toInt()}°")
+    }
+
+    /** Step [metres] toward where the head faces, onto the floor there (a hand thumb swipe). */
+    private fun stepAhead(metres: Float) {
+        val look = scene.getViewerPose().forward()
+        val len = Math.sqrt((look.x * look.x + look.z * look.z).toDouble()).toFloat()
+        if (len < 1e-3f) return
+        val origin = scene.getViewOrigin()
+        val x = origin.x + look.x / len * metres
+        val z = origin.z + look.z / len * metres
+        val floor = houseGenerator?.floorLevelAt(x, z, origin.y - eyeLift) ?: 0f
+        scene.setViewOrigin(x, floor + eyeLift, z, headYaw())
     }
 
     private fun returnToPanels() {
-        placeViewer(panelAnchor.x, panelAnchor.z, 0f)
+        placeViewer(panelAnchor.x, panelAnchor.z, facingYaw)
         Log.i(TAG, "🚪 Returned to the front door (${"%.1f".format(panelAnchor.x)}, ${"%.1f".format(panelAnchor.z)})")
     }
 
@@ -1333,7 +1454,7 @@ class ImmersiveActivity : AppSystemActivity() {
 
     /**
      * Show the generated 2D image with three review buttons: Accept, Edit Prompt, Start Over.
-     * Wired to the `ReviewInterface` JS bridge registered on dashboardWebView.
+     * Wired to the `ReviewInterface` JS bridge registered on promptWebView.
      */
     private fun displayReviewPanel(imageUrl: String) {
         Log.i(TAG, "🖼️ Review panel for: $imageUrl")
@@ -1341,9 +1462,9 @@ class ImmersiveActivity : AppSystemActivity() {
         // The image gets its own, larger panel; the prompt panel keeps the controls.
         spawnReviewImagePanel(imageUrl)
 
-        val wv = dashboardWebView
+        val wv = promptWebView
         if (wv == null) {
-            Log.e(TAG, "❌ dashboardWebView is null, cannot show review controls")
+            Log.e(TAG, "❌ promptWebView is null, cannot show review controls")
             return
         }
         val html = """
@@ -1421,7 +1542,7 @@ class ImmersiveActivity : AppSystemActivity() {
     internal fun onEditPrompt() {
         Log.i(TAG, "✏️ Edit Prompt — deleting previous image and re-recording prompt 2")
         discardGeneratedImage()
-        dashboardWebView?.let { loadPrompt2Html(it) }
+        promptWebView?.let { loadPrompt2Html(it) }
         voiceState = VoiceState.READY_FOR_PROMPT2
     }
 
@@ -1462,16 +1583,16 @@ class ImmersiveActivity : AppSystemActivity() {
         destroyHouseSign()
         // No house: back to the real floor and real eye height.
         eyeLift = 0f
-        scene.getViewOrigin().let { scene.setViewOrigin(it.x, 0f, it.z, scene.getViewSceneRotation()) }
+        scene.getViewOrigin().let { scene.setViewOrigin(it.x, 0f, it.z, headYaw()) }
         panelAnchor = Vector3(0f, 0f, 0f)
         placePromptPanel()
         showPanel()
-        dashboardWebView?.let { loadIdleHtml(it) }
+        promptWebView?.let { loadIdleHtml(it) }
     }
 
     /** The prompt panel and the web dashboard panel, in front of [panelAnchor]. */
     private fun placePromptPanel() {
-        dashboardPanelEntity?.setComponent(Transform(Pose(
+        promptPanelEntity?.setComponent(Transform(Pose(
             t = Vector3(panelAnchor.x + 0.3f, panelY(1.1f), panelAnchor.z - PANEL_DISTANCE)
         )))
         webPanelEntity?.setComponent(Transform(Pose(
@@ -1484,7 +1605,7 @@ class ImmersiveActivity : AppSystemActivity() {
     private fun loadPrompt2Html(wv: WebView) {
         val refineHint = if (currentProjectId != null) """
               <p style="font-size:15px;color:#888;text-align:center;margin-top:14px;">
-                Want changes? Hold the <strong style="color:white;">grip</strong> and say
+                Want changes? Hold <strong style="color:white;">${hint("the grip", "a left-hand pinch")}</strong> and say
                 what to change — "make the kitchen bigger", "tile roof and beige stucco",
                 "palm trees by the front door".
               </p>""" else ""
@@ -1496,7 +1617,7 @@ class ImmersiveActivity : AppSystemActivity() {
               <p style="font-size:14px;color:#64B5F6;margin:0 0 4px;">Step 2 of 2</p>
               <p style="font-size:24px;color:#64B5F6;margin-bottom:16px;">🎨 House Look</p>
               <p style="font-size:18px;color:#AAAAAA;text-align:center;">
-                Hold <strong style="color:white;">A</strong> and describe how the house
+                Hold <strong style="color:white;">${hint("A", "a right-hand pinch")}</strong> and describe how the house
                 should look — style, materials, colours.
               </p>
               $refineHint
@@ -1588,7 +1709,15 @@ class ImmersiveActivity : AppSystemActivity() {
             }
 
             voiceController = VoiceController()
-            systemManager.registerSystem(ConstructionInputSystem())
+            val inputSystem = ConstructionInputSystem()
+            systemManager.registerSystem(inputSystem)
+            // Thumb gestures (tap, swipe along the index finger) with tracked hands. The
+            // runtime fills a local entity's Microgestures component; the system reports changes.
+            // The SDK registers MicrogesturesSystem itself (a second one throws), so reuse it.
+            Entity.create().setComponent(Microgestures())
+            val microgestures = systemManager.tryFindSystem<MicrogesturesSystem>()
+                ?: MicrogesturesSystem().also { systemManager.registerSystem(it) }
+            microgestures.addListener { gesture, started -> if (started) inputSystem.onThumbGesture(gesture) }
 
             broadcastReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
@@ -1635,9 +1764,9 @@ class ImmersiveActivity : AppSystemActivity() {
         generationWebSocket?.close(1000, "Activity destroyed")
         progressBar?.destroy()
         progressBar = null
-        dashboardPanelEntity?.destroy()
-        dashboardPanelEntity = null
-        dashboardWebView = null
+        promptPanelEntity?.destroy()
+        promptPanelEntity = null
+        promptWebView = null
         destroyReviewImagePanel()
         destroyWalkingImagePanel()
         broadcastReceiver?.let { unregisterReceiver(it) }
@@ -1773,16 +1902,16 @@ class ImmersiveActivity : AppSystemActivity() {
         // ❌ REMOVED: Auto-load on startup - projects now loaded explicitly via dashboard
         // android.os.Handler(Looper.getMainLooper()).postDelayed({ loadLatestProject() }, 2000)
 
-        // Create the dashboard panel entity programmatically so the panel { } callback fires.
+        // Create the prompt panel entity programmatically so the panel { } callback fires.
         // Scene-defined panel entities do NOT trigger panel { } — only Entity.create() does.
-        Log.i(TAG, "📺 Creating dashboard panel entity programmatically")
+        Log.i(TAG, "📺 Creating prompt panel entity programmatically")
         val panelEntity = Entity.create()
         panelEntity.setComponent(Panel(R.layout.ui_example))
         panelEntity.setComponent(Transform(Pose(t = Vector3(0.3f, 1.1f, -PANEL_DISTANCE))))
         panelEntity.setComponent(Grabbable())
         panelEntity.setComponent(Visible(true))
-        dashboardPanelEntity = panelEntity
-        Log.i(TAG, "📺 Dashboard panel entity created: $panelEntity")
+        promptPanelEntity = panelEntity
+        Log.i(TAG, "📺 Prompt panel entity created: $panelEntity")
 
         // Create the Vue/Quasar web panel to the left of the speak panel.
         // Speak panel is 1.2f wide centered at x=0.3f; place new panel 0.1f gap to its left.
@@ -1813,9 +1942,139 @@ class ImmersiveActivity : AppSystemActivity() {
         /** The "changes wait for the picture" note is up for this rendering. */
         private var gripBusyNoticeShown = false
 
+        // Tracked hands stand in for the controllers (handButtons):
+        //   right pinch = A (hold to speak, pinch to confirm / accept), right thumb tap = B
+        //   (retry / edit; never clears the house); left pinch = teleport where the left hand
+        //   points, or held (HAND_HOLD_MS) in a saved house = the grip (speak a change);
+        //   left thumb swipes turn (left / right), step ahead (forward), go back to the
+        //   panels (back); left thumb tap = x-ray. A left pinch dragged sideways
+        //   (HAND_DRAG_TURN_M) turns that way too, for headsets without thumb gestures. Panels and furniture are pinched / grabbed
+        //   through the SDK as with controllers.
+        private var thumbGestures = 0  // MicrogestureBits since the last frame
+        private var leftPinchDown = false
+        private var rightPinchDown = false
+        /** This right pinch pressed a panel's button (Confirm, Retry, Accept…): not also A. */
+        private var rightPinchOnPanel = false
+        private var leftPinchStart = 0L
+        private var leftPinchOnPanel = false
+        /** Where the left pinch began, to tell a sideways drag (turn) from a pinch (teleport). */
+        private var leftPinchFrom = Vector3(0f, 0f, 0f)
+        /** A left pinch held long enough: recording a change, as the right grip would. */
+        private var handGrip = false
+
+        /** A thumb gesture began (MicrogesturesSystem listener, on the systems' thread). */
+        fun onThumbGesture(gesture: Int) {
+            Log.d(TAG, "👍 Thumb gesture 0x${Integer.toHexString(gesture)}")
+            thumbGestures = thumbGestures or gesture
+        }
+
+        /** Takes [bits] out of the pending thumb gestures: true when any of them happened. */
+        private fun thumb(bits: Int): Boolean {
+            val hit = thumbGestures and bits != 0
+            thumbGestures = thumbGestures and bits.inv()
+            return hit
+        }
+
+        /**
+         * A tracked hand's state as controller buttons, so the rest of the input code
+         * runs unchanged. A pinch reports as A / X (and on some runtimes the trigger);
+         * what is not a button here (teleport, turning, stepping) is done directly.
+         */
+        private fun handButtons(hand: Int, raw: Long, pose: Pose): Long {
+            val now = System.currentTimeMillis()
+            val g = MicrogestureBits
+            if (hand == HAND_RIGHT) {
+                val pinch = raw and (BUTTON_A or TRIGGER_R) != 0L
+                if (pinch && !rightPinchDown) {
+                    val choosing = voiceState == VoiceState.CONFIRMING_TEXT1 ||
+                        voiceState == VoiceState.CONFIRMING_TEXT2 ||
+                        voiceState == VoiceState.CONFIRMING_REFINE ||
+                        voiceState == VoiceState.REVIEWING_IMAGE
+                    // A pinch aimed at the dashboard is always a click there, never A: as A it
+                    // started recording, and loadProjectById ignored "Load to VR" while busy.
+                    // One aimed at furniture picks it up (or, quickly, turns it): not A either.
+                    rightPinchOnPanel = (choosing && pointingAtPanel(pose)) || pointingAtDashboard(pose) ||
+                        pointingAtFurniture(pose)
+                }
+                rightPinchDown = pinch
+                var out = 0L
+                if (pinch && !rightPinchOnPanel) out = out or BUTTON_A
+                if (thumb(g.RightMicrogestureTapThumb)) out = out or BUTTON_B
+                if (handGrip) out = out or GRIP_R
+                thumb(g.RightMicrogestures)  // the right swipes do nothing yet
+                return out
+            }
+            val pinch = raw and (BUTTON_X or TRIGGER_L) != 0L
+            if (pinch && !leftPinchDown) {
+                leftPinchStart = now
+                leftPinchOnPanel = pointingAtPanel(pose)
+                leftPinchFrom = pose.t
+            }
+            val drag = sidewaysFrom(leftPinchFrom, pose.t)
+            // Pulled back toward the body (more than sideways): back to the front door.
+            val pull = -aheadFrom(leftPinchFrom, pose.t)
+            // A quick pinch is a teleport, and a hand pointed at the floor can lose tracking and
+            // jump: only a pinch held a moment, moved less than a jump, is a drag or a pull.
+            val deliberate = now - leftPinchStart >= HAND_DRAG_MIN_MS &&
+                Math.hypot(drag.toDouble(), pull.toDouble()) <= HAND_DRAG_MAX_M
+            val pulling = deliberate && pull >= HAND_DRAG_TURN_M && pull > Math.abs(drag)
+            val dragging = deliberate && Math.abs(drag) >= HAND_DRAG_TURN_M && !pulling
+            val canChange = currentProjectId != null && !isRecording && !transcribing &&
+                (voiceState == VoiceState.READY_FOR_PROMPT2 || voiceState == VoiceState.WALKING)
+            if (pinch && !handGrip && !leftPinchOnPanel && !dragging && !pulling &&
+                now - leftPinchStart >= HAND_HOLD_MS && canChange
+            ) {
+                handGrip = true
+            }
+            if (!pinch && leftPinchDown) {
+                if (!handGrip && !leftPinchOnPanel && locomotionEnabled) {
+                    Log.d(TAG, "🤏 Left pinch ${now - leftPinchStart} ms, sideways ${"%.2f".format(drag)} m, " +
+                        "pulled ${"%.2f".format(pull)} m")
+                    if (pulling) returnToPanels()
+                    else if (dragging) snapTurn(if (drag > 0f) -HAND_TURN_DEG else HAND_TURN_DEG)
+                    else if (now - leftPinchStart < HAND_HOLD_MS) handleTeleportation(pose)
+                }
+                handGrip = false
+            }
+            leftPinchDown = pinch
+            var out = 0L
+            if (locomotionEnabled) {
+                if (thumb(g.LeftMicrogestureSwipeLeft)) snapTurn(HAND_TURN_DEG)
+                if (thumb(g.LeftMicrogestureSwipeRight)) snapTurn(-HAND_TURN_DEG)
+                if (thumb(g.LeftMicrogestureSwipeForward)) stepAhead(HAND_STEP_M)
+                if (thumb(g.LeftMicrogestureSwipeBack)) returnToPanels()
+                if (thumb(g.LeftMicrogestureTapThumb)) out = out or BUTTON_X
+            }
+            thumb(g.LeftMicrogestures)
+            return out
+        }
+
+        /** How far [to] is from [from] along the head's right (metres; negative = to the left). */
+        private fun sidewaysFrom(from: Vector3, to: Vector3): Float {
+            val look = scene.getViewerPose().forward()
+            val len = Math.sqrt((look.x * look.x + look.z * look.z).toDouble()).toFloat()
+            if (len < 1e-3f) return 0f
+            // The head's right in the floor plane is its forward turned a quarter clockwise.
+            return ((to.x - from.x) * -look.z + (to.z - from.z) * look.x) / len
+        }
+
+        /** How far [to] is from [from] along where the head faces, level (metres; negative = toward the body). */
+        private fun aheadFrom(from: Vector3, to: Vector3): Float {
+            val look = scene.getViewerPose().forward()
+            val len = Math.sqrt((look.x * look.x + look.z * look.z).toDouble()).toFloat()
+            if (len < 1e-3f) return 0f
+            return ((to.x - from.x) * look.x + (to.z - from.z) * look.z) / len
+        }
+
         override fun execute() {
+            alignFacing()
             if (!isLibraryLoaded) return
             houseGenerator?.pollFurniture()
+            if (teleportCheckFrames > 0 && --teleportCheckFrames == 0) {
+                val head = scene.getViewerPose()
+                Log.d(TAG, "🌀 After teleport: head ${head.t} fwd ${head.forward()} | " +
+                    "origin ${scene.getViewOrigin()} rot ${scene.getViewSceneRotation()}")
+            }
             val frameNanos = System.nanoTime()
             // Capped so a hitch does not fling the player across the yard.
             frameSeconds = if (lastFrameNanos == 0L) 0f
@@ -1838,7 +2097,13 @@ class ImmersiveActivity : AppSystemActivity() {
                 if (!controller.isActive) continue
                 val hand = if (attachment.type.startsWith("left")) HAND_LEFT else HAND_RIGHT
 
-                val buttons = controller.buttonState.toLong()
+                val isHand = attachment.type.endsWith("_hand")
+                if (isHand != usingHands) {
+                    usingHands = isHand
+                    Log.i(TAG, if (isHand) "✋ Hands in use" else "🎮 Controllers in use")
+                }
+                val raw = controller.buttonState.toLong()
+                val buttons = if (isHand) handButtons(hand, raw, transform.transform) else raw
                 if (buttons != prevButtons[hand]) {
                     prevButtons[hand] = buttons
                     Log.d(TAG, "🎮 ${attachment.type} buttons: 0x${java.lang.Long.toHexString(buttons)}")
@@ -1920,7 +2185,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 val canClear = stateBefore == VoiceState.IDLE ||
                     stateBefore == VoiceState.READY_FOR_PROMPT2 ||
                     stateBefore == VoiceState.WALKING
-                if (canClear && bPressed) {
+                if (canClear && bPressed && !usingHands) {
                     Log.i(TAG, "🗑️ Button B — clearing house")
                     runOnUiThread { clearHouse() }
                 }
@@ -1985,7 +2250,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 currentProjectId != null) {
                 gripBusyNoticeShown = true
                 Log.i(TAG, "✋ Grip pressed while the picture renders — changes wait until it's ready")
-                dashboardWebView?.let { loadRenderingHtml(it, gripNote = true) }
+                promptWebView?.let { loadRenderingHtml(it, gripNote = true) }
             }
 
             // Block input while generating image or geometry
@@ -2074,7 +2339,7 @@ class ImmersiveActivity : AppSystemActivity() {
             voiceController?.startRecording()
             showVoiceIndicator(controllerEntity, state.pose, true)
             if (refineReturnState == VoiceState.WALKING) showPanel()
-            dashboardWebView?.let { loadListeningHtml(it) }
+            promptWebView?.let { loadListeningHtml(it) }
             return true
         }
 
@@ -2208,7 +2473,9 @@ class ImmersiveActivity : AppSystemActivity() {
                 }
                 unlit = false
             })
-            entity.setComponent(Grabbable())
+            // Placed planks can be grabbed and moved; the floor stays put (a hand's pinch is
+            // a grab, so a grabbable floor slid about whenever a hand pinched while aimed at it).
+            if (!isFloor) entity.setComponent(Grabbable())
             entity.setComponent(Visible(true))
 
             nativeEntities[id] = entity
@@ -2447,7 +2714,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 panel {
                     Log.i(TAG, "📺 Dashboard panel { } fired | rootView=${if (rootView != null) "OK" else "NULL"}")
                     val wv = rootView?.findViewById<WebView>(R.id.web_view)
-                    Log.i(TAG, "📺 Dashboard WebView lookup | webView=${if (wv != null) "OK" else "NULL"}")
+                    Log.i(TAG, "📺 Prompt WebView lookup | webView=${if (wv != null) "OK" else "NULL"}")
                     if (wv == null) {
                         Log.e(TAG, "❌ web_view not found in ui_example layout — check layout XML")
                         return@panel
@@ -2468,8 +2735,8 @@ class ImmersiveActivity : AppSystemActivity() {
                     
                     // JS interface enables Android.confirm() / Android.retry() from confirmation HTML
                     wv.addJavascriptInterface(ConfirmationInterface(), "Android")
-                    dashboardWebView = wv
-                    Log.i(TAG, "✅ dashboardWebView assigned successfully with enhanced settings")
+                    promptWebView = wv
+                    Log.i(TAG, "✅ promptWebView assigned successfully with enhanced settings")
 
                     // If a voice command finished before the panel was ready, show it now
                     val queued = pendingConfirmationText

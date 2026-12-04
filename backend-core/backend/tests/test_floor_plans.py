@@ -526,3 +526,44 @@ def test_furniture_put_down_in_the_headset_is_saved_in_place(example_id, monkeyp
     stale = client.put(f"/api/v1/projects/{example_id}/furniture/move",
                        json={"ref": {**chair["ref"], "item": 7}, "x": x, "z": z, "yaw": 0})
     assert stale.status_code == 409
+
+
+def test_dashboard_edits_one_rooms_furniture_in_place(example_id):
+    from app.models import KitchenStyle
+
+    with TestingSessionLocal() as db:
+        plan = floor_plan_service.current_floor_plan(db, example_id)
+        plan.furniture = {"auto": True}
+        db.add(KitchenStyle(name="Farmhouse", style={"items": [{"type": "dishwasher"}, {"type": "kitchen table"}]}))
+        db.commit()
+        version = plan.version
+
+    listing = client.get(f"/api/v1/projects/{example_id}/furniture").json()
+    kitchen = next(r for r in listing["rooms"] if r["name"] == "Kitchen")
+    assert kitchen["auto"] and kitchen["items"] and "dishwasher" in listing["piece_types"]
+    assert listing["kitchen_styles"] == ["Farmhouse"]
+
+    # A list of its own: the room is no longer automatic, the house keeps its version.
+    r = client.put(f"/api/v1/projects/{example_id}/furniture/room",
+                   json={"room": "kitchen", "items": [{"type": "counter"}, {"type": "bar stool", "count": 2}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == version and not r.json()["room"]["auto"]
+    assert [i["type"] for i in r.json()["room"]["items"]] == ["counter", "bar stool"]
+
+    # A kitchen style brings its items; taking one out afterwards keeps it out.
+    r = client.put(f"/api/v1/projects/{example_id}/furniture/room", json={"room": "Kitchen", "kitchen_style": "Farmhouse"})
+    room = r.json()["room"]
+    assert room["kitchen_style"] == "Farmhouse"
+    assert [i["type"] for i in room["items"]] == ["counter", "bar stool", "dishwasher", "kitchen table"]
+    items = [i for i in room["items"] if i["type"] != "dishwasher"]
+    r = client.put(f"/api/v1/projects/{example_id}/furniture/room", json={"room": "Kitchen", "items": items})
+    assert "dishwasher" not in [i["type"] for i in r.json()["room"]["items"]]
+    assert r.json()["room"]["kitchen_style"] == "Farmhouse"
+
+    geometry = client.get(f"/api/v1/projects/{example_id}/generate-vr").json()["geometry"]
+    assert any(p["type"] == "kitchen table" for p in geometry["furniture"]["pieces"])
+
+    # Back to automatic; an unknown room is refused.
+    r = client.put(f"/api/v1/projects/{example_id}/furniture/room", json={"room": "Kitchen", "reset": True})
+    assert r.json()["room"]["auto"] and not r.json()["room"]["kitchen_style"]
+    assert client.put(f"/api/v1/projects/{example_id}/furniture/room", json={"room": "Attic", "items": []}).status_code == 422

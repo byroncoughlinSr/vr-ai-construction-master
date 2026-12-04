@@ -261,6 +261,13 @@
                 :loading="saving" :disable="!instruction.trim()" @click="refine"
               />
             </div>
+
+            <!-- Each room's pieces, edited here and saved on this house in place -->
+            <RoomFurniture
+              v-if="floorPlan && !editing && projectId" class="q-mt-lg"
+              :project-id="projectId" :version="floorPlan.version" :refresh="furnitureRefresh"
+              @changed="redraw"
+            />
           </div>
 
           <!-- Editor -->
@@ -477,6 +484,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { apiClient } from 'src/services/api'
+import RoomFurniture from './furniture/RoomFurniture.vue'
 
 interface Point { x: number; y: number; z: number }
 interface Bounds { x0: number; x1: number; z0: number; z1: number }
@@ -826,8 +834,22 @@ const showGeometry = (geometry: any) => {
 }
 watch(level, () => showGeometry(loaded.value))
 
+// Bumped on every load, so the furniture panel re-reads a change made elsewhere (a typed refine).
+const furnitureRefresh = ref(0)
+
+/** Draw the house again after the furniture panel saved a room (the plan itself is unchanged). */
+const redraw = async () => {
+  try {
+    const response = await apiClient.client.get(`/projects/${props.projectId}/generate-vr`)
+    showGeometry(response.data?.geometry ?? {})
+  } catch (err) {
+    error.value = errorMessage(err, 'Failed to load floor plan')
+  }
+}
+
 const load = async () => {
   if (!props.projectId) return
+  furnitureRefresh.value++
   loading.value = true
   error.value = null
   saveError.value = null

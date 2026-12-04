@@ -40,6 +40,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from .. import ai_usage
 from ..background import run_in_background
 from ..config import settings
 from ..database import SessionLocal
@@ -229,6 +230,10 @@ class ReplicateProvider(Provider):
                 r = await client.get(prediction["urls"]["get"], headers=self._headers())
                 if r.status_code == 200:
                     prediction = r.json()
+            # Replicate bills by GPU run time; failed runs that used the GPU are billed too.
+            ai_usage.record("replicate", settings.replicate_3d_model, feature="3d-model",
+                            seconds=float((prediction.get("metrics") or {}).get("predict_time") or 0),
+                            ok=prediction["status"] == "succeeded", meta={"prediction": prediction.get("id")})
             if prediction["status"] != "succeeded":
                 raise PlantModelError(f"Replicate {prediction['status']}: {prediction.get('error') or 'no reason given'}")
             url = _find_model_url(prediction.get("output"))
