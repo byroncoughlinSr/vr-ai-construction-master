@@ -1,20 +1,31 @@
 <template>
   <div class="vignette" :style="{ background: wall }" role="img" :aria-label="`Preview of a ${roomType} in this style`">
-    <div v-if="accentStrip" class="accent" :class="`accent--${accentStrip}`" :style="{ background: s.accent_wall_color! }" />
+    <div v-if="accentStrip" class="accent" :class="`accent--${accentStrip}`" :style="{ background: color('accent_wall_color')! }" />
     <div class="floor" />
-    <div v-if="roomType !== 'bathroom'" class="rug" :style="{ background: s.rug || '#cdbfa8' }" />
+    <div v-if="roomType !== 'bathroom' && roomType !== 'kitchen'" class="rug" :style="{ background: color('rug') || '#cdbfa8' }" />
 
-    <template v-if="roomType === 'living' || roomType === 'family'">
-      <div class="sofa" :style="{ '--c': s.upholstery || '#7d8a96', '--w': wood }">
+    <template v-if="roomType === 'kitchen'">
+      <div class="splash" :style="{ background: splash }" />
+      <div class="upper" :style="{ background: cabinet }">
+        <span v-for="k in 3" :key="k" class="door" :class="{ glass: s.uppers === 'glass', [`door--${s.door}`]: true }" />
+      </div>
+      <div class="counter-top" :style="{ background: color('top') || '#e6e1d8' }" />
+      <div class="base" :style="{ background: cabinet }">
+        <span v-for="k in 3" :key="k" class="door" :class="`door--${s.door}`"><i :style="{ background: color('handle') || '#c3c6c9' }" /></span>
+      </div>
+    </template>
+
+    <template v-else-if="roomType === 'living' || roomType === 'family'">
+      <div class="sofa" :style="{ '--c': color('upholstery') || '#7d8a96', '--w': wood }">
         <span class="back" /><span class="seat" /><span class="arm l" /><span class="arm r" />
       </div>
-      <div class="armchair" :style="{ '--c': s.accent || '#a39282' }"><span class="back" /><span class="seat" /></div>
+      <div class="armchair" :style="{ '--c': color('accent') || '#a39282' }"><span class="back" /><span class="seat" /></div>
       <div class="coffee" :style="{ background: wood }" />
     </template>
 
     <template v-else-if="roomType === 'bedroom'">
       <div class="headboard" :style="{ background: wood }" />
-      <div class="bed" :style="{ background: s.bedding || '#9fb3c8' }"><span class="pillow" /><span class="pillow" /></div>
+      <div class="bed" :style="{ background: color('bedding') || '#9fb3c8' }"><span class="pillow" /><span class="pillow" /></div>
       <div class="nightstand" :style="{ background: wood }" />
     </template>
 
@@ -27,46 +38,51 @@
     <template v-else-if="roomType === 'office'">
       <div class="shelf" :style="{ background: wood }"><span v-for="k in 3" :key="k" /></div>
       <div class="desk" :style="{ '--w': wood }"><span class="top" /><span class="leg l" /><span class="leg r" /></div>
-      <div class="desk-chair" :style="{ background: s.upholstery || '#262626' }" />
+      <div class="desk-chair" :style="{ background: color('upholstery') || '#262626' }" />
     </template>
 
     <template v-else>
       <div class="mirror" />
-      <div class="vanity" :style="{ background: s.vanity || '#f0ede6' }"><span class="basin" /></div>
+      <div class="vanity" :style="{ background: color('vanity') || '#f0ede6' }"><span class="basin" /></div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { StyleItem } from './StyleItems.vue'
 
-export type RoomType = 'living' | 'family' | 'dining' | 'bedroom' | 'office' | 'bathroom'
-// The look fields of a room style (room_style_service.clean_style); a null colour keeps the piece's own.
+export type RoomType = 'kitchen' | 'living' | 'family' | 'dining' | 'bedroom' | 'office' | 'bathroom'
+
+/**
+ * A room style's look: the fields its room type has (room_style_service.TYPE_FIELDS:
+ * colours as hex or null for the piece's own, choices, flags) and its items.
+ */
 export interface RoomStyleFields {
-  upholstery: string | null
-  accent: string | null
-  wood: string | null
-  rug: string | null
-  bedding: string | null
-  vanity: string | null
-  wall_color: string | null
-  accent_wall_color: string | null
-  accent_wall_side: string | null
-  ceiling_color: string | null
-  models: Record<string, number>
-  items?: { type: string; model_id: number | null; count: number }[]
+  [key: string]: string | number | boolean | null | StyleItem[] | Record<string, number> | undefined
+  items?: StyleItem[]
+  models?: Record<string, number>
 }
 
 const props = defineProps<{ styleFields: RoomStyleFields; roomType: RoomType }>()
 const s = computed(() => props.styleFields)
-const wood = computed(() => s.value.wood || '#8b6a4f')
+
+/** The colour field ``key`` holds, or null. */
+const color = (key: string): string | null => {
+  const v = s.value[key]
+  return typeof v === 'string' ? v : null
+}
+const wood = computed(() => color('wood') || '#8b6a4f')
+const cabinet = computed(() => color('cabinet') || '#f2f1ec')
+const splash = computed(() => (s.value.backsplash && s.value.backsplash !== 'none' ? color('backsplash_color') : null) || wall.value)
 // The back wall is the one we look at: an accent there colours it all; a side one shows as a strip.
 const wall = computed(() =>
-  s.value.accent_wall_color && s.value.accent_wall_side === 'back' ? s.value.accent_wall_color : s.value.wall_color || '#efede8'
+  color('accent_wall_color') && s.value.accent_wall_side === 'back' ? color('accent_wall_color')! : color('wall_color') || '#efede8'
 )
-const accentStrip = computed(() =>
-  s.value.accent_wall_color && ['left', 'right'].includes(s.value.accent_wall_side ?? '') ? s.value.accent_wall_side : null
-)
+const accentStrip = computed(() => {
+  const side = color('accent_wall_side')
+  return color('accent_wall_color') && (side === 'left' || side === 'right') ? side : null
+})
 </script>
 
 <style scoped>
@@ -77,6 +93,17 @@ const accentStrip = computed(() =>
 .floor { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; background: #c8b496; box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.12); }
 .rug { position: absolute; left: 18%; right: 18%; bottom: 6px; height: 16px; border-radius: 50%; opacity: 0.95; }
 span { display: block; position: absolute; }
+
+/* Kitchen: an elevation of the cabinet run */
+.splash { position: absolute; left: 8%; right: 8%; top: 46px; height: 22px; }
+.upper { position: absolute; left: 8%; right: 8%; top: 10px; height: 36px; display: flex; gap: 3px; padding: 3px; }
+.counter-top { position: absolute; left: 6%; right: 6%; top: 68px; height: 6px; }
+.base { position: absolute; left: 8%; right: 8%; top: 74px; bottom: 28px; display: flex; gap: 3px; padding: 3px 3px 0; }
+.door { flex: 1; position: relative; border: 1px solid rgba(0, 0, 0, 0.18); }
+.door.glass { background: #8fa3a8; border: 3px solid rgba(255, 255, 255, 0.35); }
+.door--shaker, .door--raised { box-shadow: inset 0 0 0 4px rgba(0, 0, 0, 0.06); }
+.door--raised::after { content: ''; position: absolute; inset: 6px; border: 1px solid rgba(255, 255, 255, 0.5); }
+.door i { position: absolute; top: 4px; left: 50%; width: 14px; height: 3px; margin-left: -7px; border-radius: 2px; }
 
 /* Living and family rooms */
 .sofa { position: absolute; left: 22%; width: 42%; bottom: 20px; height: 40px; }

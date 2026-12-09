@@ -97,7 +97,6 @@
       </div>
     </div>
 
-    <KitchenStyles v-if="kind === 'furniture'" :models="models" />
     <RoomStyles v-if="kind === 'furniture'" :models="models" />
 
     <q-dialog v-model="recolor.open">
@@ -155,7 +154,6 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import type { QForm } from 'quasar'
 import { apiClient } from 'src/services/api'
-import KitchenStyles from 'src/components/furniture/KitchenStyles.vue'
 import RoomStyles from 'src/components/furniture/RoomStyles.vue'
 
 // A plant or piece of furniture in a library, as plant_model_service.serialize returns it.
