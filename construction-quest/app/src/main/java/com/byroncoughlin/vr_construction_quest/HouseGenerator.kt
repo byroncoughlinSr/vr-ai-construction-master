@@ -7,7 +7,6 @@ import com.meta.spatial.core.Entity
 import com.meta.spatial.core.Pose
 import com.meta.spatial.core.Vector3
 import com.meta.spatial.toolkit.AppSystemActivity
-import com.meta.spatial.toolkit.Grabbable
 import com.meta.spatial.toolkit.Material
 import com.meta.spatial.toolkit.Mesh
 import com.meta.spatial.toolkit.SupportsLocomotion
@@ -42,8 +41,7 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
         private const val TAG = "HouseGenerator"
         // World units per metre. 1: the house at its real size, so with the eyes at a
         // 6 ft person's height (ImmersiveActivity.EYE_HEIGHT_M) rooms, furniture and
-        // the yard all look as they would in person. (It was 2, which made the house
-        // look twice life size against the headset's sense of scale.)
+        // the yard all look as they would in person.
         const val SCALE = 1.0f
         // Backend WALL_T (vr_geometry_service.py) is the HALF thickness in metres; walls
         // are centred on room edges, and floors/corners are extended by WALL_T to meet
@@ -161,12 +159,6 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
         }
     }
 
-    /**
-     * Ask the backend to change project [projectId]'s floor plan as described in
-     * [instruction] ("make the kitchen bigger"). The revision is saved as a new
-     * floor-plan version; returns its geometry, or null on failure.
-     * Must be called from an IO/background thread.
-     */
     /** Called (UI thread) when a piece of furniture is put down: (its ref, x, z, yaw). */
     var onFurnitureMoved: ((JSONObject, Float, Float, Float) -> Unit)?
         get() = furniture.onMoved
@@ -177,14 +169,28 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
      * round it, and every piece's ref matches the plan again). UI thread only.
      */
     fun refreshFurniture(geometry: JSONObject) {
-        geometry.optJSONObject("furniture")?.let { furniture.build(it) } ?: furniture.clear()
+        geometry.optJSONObject("furniture")?.let { furniture.build(it, geometry.optJSONArray("rooms")) }
+            ?: furniture.clear()
     }
 
-    /** Once a frame: notice furniture let go (see [FurnitureBuilder.poll]). */
-    fun pollFurniture() = furniture.poll()
-
-    /** True when [entity] picks up a piece of furniture (its invisible grab box). */
+    /** True when [entity] picks up a piece of furniture (its invisible grab box or photo model). */
     fun isFurnitureHandle(entity: Entity) = furniture.isHandle(entity)
+
+    /** True while a piece of furniture is being dragged. */
+    val draggingFurniture: Boolean get() = furniture.dragging
+
+    /**
+     * Start dragging the piece [hit] belongs to, aimed from [pose] (UI/systems thread).
+     *
+     * @return True when [hit] is a piece of furniture and the drag began.
+     */
+    fun beginFurnitureDrag(hit: Entity, pose: Pose) = furniture.beginDrag(hit, pose)
+
+    /** Move the dragged piece to where the ray from [pose] meets its floor (each frame). */
+    fun dragFurniture(pose: Pose) = furniture.drag(pose)
+
+    /** Put the dragged piece down where it is ([onFurnitureMoved] reports it). */
+    fun endFurnitureDrag() = furniture.endDrag()
 
     /**
      * Save where a piece of furniture was put down (world metres, the geometry's yaw) on
@@ -211,6 +217,12 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
         }
     }
 
+    /**
+     * Ask the backend to change project [projectId]'s floor plan as described in
+     * [instruction] ("make the kitchen bigger"). The revision is saved as a new
+     * floor-plan version; returns its geometry, or null on failure.
+     * Must be called from an IO/background thread.
+     */
     fun refineFloorPlan(projectId: Int, instruction: String): JSONObject? {
         return try {
             Log.i(TAG, "✏️ Refining floor plan of project $projectId: '$instruction'")
@@ -299,7 +311,7 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
                 wallCeilingEntities += painted
             }
         }
-        geometry.optJSONObject("furniture")?.let { furniture.build(it) }
+        geometry.optJSONObject("furniture")?.let { furniture.build(it, geometry.optJSONArray("rooms")) }
 
         val doors = geometry.optJSONArray("doors")
         val doorCount = doors?.length() ?: 0
@@ -734,6 +746,7 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
         paint.clear()
     }
 
+    /** A floor or ceiling slab's plan rectangle ``[x0, x1, z0, z1, y]``, scaled. */
     private fun slabArea(slab: JSONObject): FloatArray {
         val v = slab.getJSONArray("vertices")
         val a = v.getJSONObject(0)
@@ -755,6 +768,7 @@ class HouseGenerator(private val serverUrl: String, activity: AppSystemActivity)
      */
     fun floorLevelAt(x: Float, z: Float, near: Float = 0f): Float {
         var best: Float? = null
+        /** Keep [y] when it is the highest floor no more than [STEP_UP] above [near]. */
         fun consider(y: Float) {
             if (y <= near + STEP_UP && (best == null || y > best!!)) best = y
         }

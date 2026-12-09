@@ -2,10 +2,6 @@ package com.byroncoughlin.vr_construction_quest
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -84,10 +80,7 @@ data class ControllerState(
 class ImmersiveActivity : AppSystemActivity() {
     private val activityJob = Job()
     private val activityScope = CoroutineScope(Dispatchers.Main + activityJob)
-    private val nativeEntities = mutableMapOf<Int, Entity>()
-    private var nativeFloorId: Int? = null
     private var voiceController: VoiceController? = null
-    private var roomWebSocket: WebSocket? = null
     private var generationWebSocket: WebSocket? = null
     private var progressBar: VRProgressBar? = null
     private var promptWebView: WebView? = null
@@ -180,12 +173,12 @@ class ImmersiveActivity : AppSystemActivity() {
     // Room for each label panel, read when the SDK creates that panel.
     private val roomLabelInfo = java.util.concurrent.ConcurrentHashMap<Entity, RoomInfo>()
     private var roomLabelPanelConfigured = false
-    private var currentMaterial = "Wood"
     private var isRecording = false
     // Set from button release until the transcription comes back (or fails); input is
     // ignored meanwhile so a second recording can't start on top of the first.
     private var transcribing = false
-    private var broadcastReceiver: BroadcastReceiver? = null
+    /** The plain floor seen before a house is built. */
+    private var groundEntity: Entity? = null
     private var isInitialized = false
     private var voiceIndicator: Entity? = null
     private var buttonADebounceTimer = 0L
@@ -193,21 +186,19 @@ class ImmersiveActivity : AppSystemActivity() {
 
     companion object {
         private const val TAG = "VRTEST"
-        private var isLibraryLoaded = false
         private const val DEBOUNCE_TIMEOUT_MS = 150L
         // The server pings an idle progress socket every 30s, so any live connection
         // produces traffic well inside this window.
         private const val GENERATION_STALL_TIMEOUT_MS = 90_000L
-        // How far in front of the player (along -z) the panels sit. 1.7 m was close
-        // enough that the panels were hard to grab and move.
+        // How far in front of the player (along -z) the panels sit: far enough to grab and move them.
         private const val PANEL_DISTANCE = 2.6f
         // Web dashboard panel: left of the prompt panel (which spans x -0.3 .. 0.9).
         private const val WEB_PANEL_X = -1.9f
         // Left-stick walking speed (m/s): a brisk walk, enough to get round a large
         // house to the back yard (the house is at its real size, HouseGenerator.SCALE).
         private const val WALK_SPEED = 1.5f
-        // Hands: a left pinch held this long (ms) records a change instead of teleporting.
-        // Long enough to aim a teleport while pinching (400 ms turned aimed teleports into recordings).
+        // Hands: a left pinch held this long (ms) records a change instead of teleporting;
+        // long enough to aim a teleport while pinching.
         private const val HAND_HOLD_MS = 1000L
         // Hands: a left thumb swipe turns this far (degrees) or steps this far ahead (m).
         private const val HAND_TURN_DEG = 45f
@@ -247,16 +238,6 @@ class ImmersiveActivity : AppSystemActivity() {
         private const val SERVER_URL = BuildConfig.SERVER_URL
         private const val WS_URL = BuildConfig.WS_URL
 
-        init {
-            try {
-                Log.i(TAG, "🚀 LOADING LIBRARY: vr_construction_quest")
-                System.loadLibrary("vr_construction_quest")
-                isLibraryLoaded = true
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ FATAL: Library load failed", e)
-            }
-        }
-
         // Controller.buttonState bits, from the SDK's ButtonBits. Trigger and grip have a
         // separate bit per hand; read only the bits of the hand being processed.
         val BUTTON_A = ButtonBits.ButtonA.toLong()
@@ -279,51 +260,6 @@ class ImmersiveActivity : AppSystemActivity() {
         const val HAND_LEFT = 0
         const val HAND_RIGHT = 1
     }
-
-    external fun initNative()
-    external fun nativeAddElement(
-        type: Int,
-        x: Float,
-        y: Float,
-        z: Float,
-        dx: Float,
-        dy: Float,
-        dz: Float
-    ): Int
-
-    external fun nativeUpdateElement(
-        id: Int,
-        x: Float,
-        y: Float,
-        z: Float,
-        dx: Float,
-        dy: Float,
-        dz: Float
-    ): Boolean
-
-    external fun nativeRemoveElement(id: Int): Boolean
-    external fun nativeRaycast(
-        ox: Float,
-        oy: Float,
-        oz: Float,
-        dx: Float,
-        dy: Float,
-        dz: Float
-    ): Int
-
-    external fun nativeGetElementData(id: Int): FloatArray?
-    external fun nativeSnapToGrid(x: Float, y: Float, z: Float, gridSize: Float): FloatArray?
-    external fun nativeSetControllerState(
-        hand: Int,
-        buttons: Long,
-        tx: Float,
-        ty: Float,
-        tz: Float,
-        qx: Float,
-        qy: Float,
-        qz: Float,
-        qw: Float
-    )
 
     /**
      * Send a finished recording to Whisper and show the confirmation panel for [phase]
@@ -378,6 +314,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** Recording [phase] failed for [reason]: back to recording the same prompt, saying why. */
     private fun failTranscription(phase: Int, reason: String) {
         Log.w(TAG, "⚠️ Transcription failed (prompt $phase): $reason")
         runOnUiThread {
@@ -388,6 +325,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** Show in [wv] that recording [phase] failed for [reason] and how to try again. */
     private fun loadVoiceRetryHtml(wv: WebView, phase: Int, reason: String) {
         val safe = reason.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val what = when (phase) {
@@ -427,6 +365,7 @@ class ImmersiveActivity : AppSystemActivity() {
         generationWatchdogHandler.postDelayed(runnable, GENERATION_STALL_TIMEOUT_MS)
     }
 
+    /** Stop watching the image-progress socket for a stall. */
     private fun cancelGenerationWatchdog() {
         generationWatchdog?.let { generationWatchdogHandler.removeCallbacks(it) }
         generationWatchdog = null
@@ -455,6 +394,7 @@ class ImmersiveActivity : AppSystemActivity() {
         promptWebView?.let { loadErrorHtml(it, reason) }
     }
 
+    /** Show [reason] in [wv] as an error, with how to start again. */
     private fun loadErrorHtml(wv: WebView, reason: String) {
         val safe = reason.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val html = """
@@ -472,6 +412,7 @@ class ImmersiveActivity : AppSystemActivity() {
         wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
+    /** Follow image [generationId]'s progress socket, driving the bar and the review step. */
     private fun connectGenerationWebSocket(generationId: String) {
         generationWebSocket?.close(1000, "New generation started")
 
@@ -559,6 +500,7 @@ class ImmersiveActivity : AppSystemActivity() {
         })
     }
 
+    /** Show transcribed [text] for [phase] with Confirm / Retry, waiting for the panel if needed. */
     private fun showConfirmationPanel(text: String, phase: Int) {
         pendingTranscription = text
         voiceState = confirmingStateFor(phase)
@@ -575,11 +517,13 @@ class ImmersiveActivity : AppSystemActivity() {
         pollForPromptWebView(phase)
     }
 
+    /** Retry the confirmation for [phase] until the prompt panel's WebView exists (it is created late). */
     private fun pollForPromptWebView(phase: Int) {
         val handler = android.os.Handler(Looper.getMainLooper())
         var attempts = 0
         val expectedState = confirmingStateFor(phase)
 
+        /** One attempt; schedules the next until the WebView appears or the state moves on. */
         fun poll() {
             val text = pendingConfirmationText
             if (text == null) {
@@ -614,6 +558,7 @@ class ImmersiveActivity : AppSystemActivity() {
         handler.postDelayed({ poll() }, 500)
     }
 
+    /** Load the Confirm / Retry page for transcribed [text] of [phase] into the prompt panel. */
     private fun loadConfirmationHtml(text: String, phase: Int) {
         val safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
         val headline = when (phase) {
@@ -655,6 +600,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "📋 Confirmation HTML loaded (phase $phase) | text='$text'")
     }
 
+    /** Show step 1's instructions (describe the floor plan) in [wv]. */
     private fun loadIdleHtml(wv: WebView) {
         val html = """
             <!DOCTYPE html><html>
@@ -673,6 +619,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "🏠 Idle HTML loaded into dashboard panel")
     }
 
+    /** The confirming state for prompt [phase] (1, 2 or [PHASE_REFINE]). */
     private fun confirmingStateFor(phase: Int) = when (phase) {
         1 -> VoiceState.CONFIRMING_TEXT1
         PHASE_REFINE -> VoiceState.CONFIRMING_REFINE
@@ -686,11 +633,13 @@ class ImmersiveActivity : AppSystemActivity() {
         else -> VoiceState.READY_FOR_PROMPT2
     }
 
+    /** Hide the prompt panel. */
     private fun hidePanel() {
         promptPanelEntity?.setComponent(Visible(false))
         Log.i(TAG, "👁️ Panel hidden")
     }
     
+    /** Show the prompt panel. */
     private fun showPanel() {
         promptPanelEntity?.setComponent(Visible(true))
         Log.i(TAG, "👁️ Panel shown")
@@ -750,10 +699,8 @@ class ImmersiveActivity : AppSystemActivity() {
      * along. Replaces any house already loaded. UI thread only.
      */
     private fun enterHouse(geometry: JSONObject) {
-        // Labels, the walking image and any planks placed before belong to the previous house.
         if (roomLabelsVisible) toggleRoomLabels()
         destroyWalkingImagePanel()
-        clearPlacedElements()
 
         currentProjectId = geometry.optInt("project_id", 0).takeIf { it > 0 }
         currentHouseName = geometry.optString("project_name", "").ifBlank { null }
@@ -796,12 +743,14 @@ class ImmersiveActivity : AppSystemActivity() {
         houseSignEntity = entity
     }
 
+    /** Remove the house name sign. */
     private fun destroyHouseSign() {
         houseSignEntity?.destroy()
         houseSignEntity = null
         houseSignWebView = null
     }
 
+    /** Draw the sign's house name and floor-plan version. */
     private fun loadHouseSignHtml() {
         val wv = houseSignWebView ?: return
         // Names come from the LLM or the dashboard.
@@ -849,6 +798,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }, delayMs)
     }
 
+    /** Building the house failed for [reason]: flag the bar, back to step 1, say why. */
     private fun failGeometryGeneration(reason: String) {
         progressBar?.setStateColor(VRProgressBar.ProgressState.ERROR)
         dismissProgressBar(2000)
@@ -985,6 +935,7 @@ class ImmersiveActivity : AppSystemActivity() {
      * or the [notes] on what the change left out.
      */
     private fun loadRefineHintHtml(wv: WebView, error: String?, notes: List<String> = emptyList()) {
+        /** [text] with HTML's special characters escaped. */
         fun esc(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         if (error == null && notes.isEmpty()) {
             loadPrompt2Html(wv)
@@ -1059,6 +1010,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "🖼️ Walking image panel entity spawned at (${anchor.x}, 1.6, ${anchor.z - (PANEL_DISTANCE - 0.2f)})")
     }
 
+    /** Show the accepted picture [imageUrl] on the walking panel. */
     private fun loadWalkingImageHtml(imageUrl: String) {
         val wv = walkingImageWebView ?: return
         val html = """
@@ -1093,6 +1045,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "🖼️ Review image panel spawned at ($REVIEW_PANEL_X, $REVIEW_PANEL_Y, $REVIEW_PANEL_Z) size ${REVIEW_PANEL_SIZE}m")
     }
 
+    /** Show the generated picture [imageUrl] on the review panel with Accept / Edit / Start Over. */
     private fun loadReviewImageHtml(imageUrl: String) {
         val wv = reviewImageWebView ?: return
         pendingReviewImageUrl = null
@@ -1109,6 +1062,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "🖼️ Review image loaded: $imageUrl")
     }
 
+    /** Remove the review panel. */
     private fun destroyReviewImagePanel() {
         reviewImagePanelEntity?.destroy()
         reviewImagePanelEntity = null
@@ -1116,6 +1070,7 @@ class ImmersiveActivity : AppSystemActivity() {
         pendingReviewImageUrl = null
     }
 
+    /** Remove the walking picture panel. */
     private fun destroyWalkingImagePanel() {
         walkingImagePanelEntity?.destroy()
         walkingImagePanelEntity = null
@@ -1192,6 +1147,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** Show in [wv] that a floor-plan change is being recorded. */
     private fun loadListeningHtml(wv: WebView) {
         val html = """
             <!DOCTYPE html><html>
@@ -1258,8 +1214,8 @@ class ImmersiveActivity : AppSystemActivity() {
 
     /**
      * The rotation to pass to setViewOrigin to keep the view turned as it is: the head's yaw,
-     * as the SDK's own setViewOrigin(x, y, z) and updateViewOrigin pass it. Passing back
-     * getViewSceneRotation() instead turned the view about that angle on every teleport.
+     * as the SDK's own setViewOrigin(x, y, z) and updateViewOrigin pass it
+     * (getViewSceneRotation() would turn the view by that angle on every call).
      */
     private fun headYaw(): Float = scene.getViewerPose().q.toEuler().y
 
@@ -1273,6 +1229,7 @@ class ImmersiveActivity : AppSystemActivity() {
     /** Frames until the head is logged after a teleport (diagnostics). */
     private var teleportCheckFrames = 0
 
+    /** Teleport to where the ray from [pose] meets the floor the player is on, within [TELEPORT_RANGE]. */
     private fun handleTeleportation(pose: Pose) {
         val forward = pose.forward()
         if (forward.y >= 0f) {  // must aim downward toward floor
@@ -1297,16 +1254,11 @@ class ImmersiveActivity : AppSystemActivity() {
     }
 
     /**
-     * Put the player back at the spawn point outside the front door, facing the prompt
-     * panel, house sign and review panel (all placed relative to [panelAnchor]).
-     */
-    /**
      * True when the controller at [pose] points at a grabbable panel within [PANEL_REACH]: its
-     * trigger/grip is then grabbing that panel, not teleporting, placing or recording.
-     * Construction elements (the floor, placed planks) are grabbable too but are not panels.
+     * trigger/grip is then grabbing that panel, not teleporting or recording.
      */
     private fun pointingAtPanel(pose: Pose): Boolean {
-        // The SDK's forward is +z (Pose.forward()); -z cast the ray out the back of the controller.
+        // The SDK's forward is +z (Pose.forward()).
         val forward = pose.forward()
         val hit = scene.lineSegmentIntersect(pose.t, pose.t + forward * PANEL_REACH)
         val entity = hit?.entity
@@ -1314,14 +1266,21 @@ class ImmersiveActivity : AppSystemActivity() {
             "hit=$entity at ${hit?.point} grabbable=${entity?.hasComponent<Grabbable>()} " +
             "web=${webPanelEntity?.getComponent<Transform>()?.transform?.t}")
         if (entity == null) return false
-        return entity.hasComponent<Grabbable>() && entity !in nativeEntities.values
+        return entity.hasComponent<Grabbable>()
     }
 
+    /** The furniture handle the controller at [pose] points at within [PANEL_REACH], or null. */
+    private fun furnitureAt(pose: Pose): Entity? {
+        val hit = scene.lineSegmentIntersect(pose.t, pose.t + pose.forward() * PANEL_REACH)?.entity ?: return null
+        return hit.takeIf { houseGenerator?.isFurnitureHandle(it) == true }
+    }
+
+    /** True when the controller at [pose] points at a piece of furniture that can be moved. */
     private fun pointingAtFurniture(pose: Pose): Boolean {
-        val hit = scene.lineSegmentIntersect(pose.t, pose.t + pose.forward() * PANEL_REACH)?.entity ?: return false
-        return houseGenerator?.isFurnitureHandle(hit) == true
+        return furnitureAt(pose) != null
     }
 
+    /** True when the ray from [pose] hits the web dashboard panel. */
     private fun pointingAtDashboard(pose: Pose): Boolean {
         val web = webPanelEntity ?: return false
         val hit = scene.lineSegmentIntersect(pose.t, pose.t + pose.forward() * PANEL_REACH)
@@ -1408,17 +1367,20 @@ class ImmersiveActivity : AppSystemActivity() {
         scene.setViewOrigin(x, floor + eyeLift, z, headYaw())
     }
 
+    /** Put the player back at the front door, facing the panels. */
     private fun returnToPanels() {
         placeViewer(panelAnchor.x, panelAnchor.z, facingYaw)
         Log.i(TAG, "🚪 Returned to the front door (${"%.1f".format(panelAnchor.x)}, ${"%.1f".format(panelAnchor.z)})")
     }
 
+    /** Hide or show walls, ceilings, roof and paint. */
     private fun toggleXRay() {
         xrayEnabled = !xrayEnabled
         houseGenerator?.setXRayEnabled(xrayEnabled)
         Log.i(TAG, "🔍 X-ray ${if (xrayEnabled) "ON" else "OFF"}")
     }
 
+    /** Show or hide a name label over every room. */
     private fun toggleRoomLabels() {
         roomLabelsVisible = !roomLabelsVisible
         if (roomLabelsVisible) {
@@ -1429,8 +1391,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 return
             }
             rooms.forEach { room ->
-                // Label floats at eye level in the middle of the room. (room.depth used to
-                // arrive as 0, which put it here; keep it off the walls now that they have doorways.)
+                // Label floats at eye level in the middle of the room, clear of the walls and doorways.
                 val labelZ = room.centerZ
                 val entity = Entity.create()
                 roomLabelInfo[entity] = room
@@ -1552,6 +1513,7 @@ class ImmersiveActivity : AppSystemActivity() {
         clearHouse()
     }
 
+    /** Close the review panel and delete the picture on the server. */
     private fun discardGeneratedImage() {
         destroyReviewImagePanel()
         currentImageGenerationId?.let { deleteGeneratedImage(it) }
@@ -1564,7 +1526,6 @@ class ImmersiveActivity : AppSystemActivity() {
     /** Remove the generated house and its panels and return to step 1. UI thread only. */
     private fun clearHouse() {
         houseGenerator?.clearAllEntities()
-        clearPlacedElements()
         roomLabelEntities.forEach { it.destroy() }
         roomLabelEntities.clear()
         roomLabelInfo.clear()
@@ -1600,8 +1561,10 @@ class ImmersiveActivity : AppSystemActivity() {
         )))
     }
 
+    /** Where the progress bar floats: in front of [panelAnchor]. */
     private fun progressBarPosition() = Vector3(panelAnchor.x, panelY(1.5f), panelAnchor.z - 1.0f)
 
+    /** Show step 2's instructions (describe the look) in [wv], with how to ask for changes in a saved house. */
     private fun loadPrompt2Html(wv: WebView) {
         val refineHint = if (currentProjectId != null) """
               <p style="font-size:15px;color:#888;text-align:center;margin-top:14px;">
@@ -1626,6 +1589,7 @@ class ImmersiveActivity : AppSystemActivity() {
         wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
+    /** [pcmAudioData] (16-bit mono at [sampleRate] Hz) as a WAV file. */
     private fun createWavHeader(pcmAudioData: ByteArray, sampleRate: Int): ByteArray {
         val header = ByteArray(44)
         val totalDataLen = pcmAudioData.size
@@ -1694,7 +1658,6 @@ class ImmersiveActivity : AppSystemActivity() {
                 File(applicationContext.cacheDir.canonicalPath),
                 OkHttpAssetFetcher()
             )
-            if (isLibraryLoaded) initNative()
 
             if (ContextCompat.checkSelfPermission(
                     this,
@@ -1719,18 +1682,6 @@ class ImmersiveActivity : AppSystemActivity() {
                 ?: MicrogesturesSystem().also { systemManager.registerSystem(it) }
             microgestures.addListener { gesture, started -> if (started) inputSystem.onThumbGesture(gesture) }
 
-            broadcastReceiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    currentMaterial = intent.getStringExtra("selectedMaterial") ?: "Wood"
-                }
-            }
-            ContextCompat.registerReceiver(
-                this,
-                broadcastReceiver,
-                IntentFilter("com.byroncoughlin.CHANGE_MATERIAL"),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-            
             houseGenerator = HouseGenerator(SERVER_URL, this).also { generator ->
                 // Furniture put down in a saved house is saved where it was left.
                 generator.onFurnitureMoved = { ref, x, z, yaw ->
@@ -1747,10 +1698,6 @@ class ImmersiveActivity : AppSystemActivity() {
                     }
                 }
             }
-            
-            // Connect to real-time collaboration room
-            connectToRoom("tiny_house_room", "quest_user_${System.currentTimeMillis() % 1000}")
-            
             isInitialized = true
         } catch (e: Exception) {
             Log.e(TAG, "Initialization failed", e)
@@ -1760,7 +1707,6 @@ class ImmersiveActivity : AppSystemActivity() {
     override fun onDestroy() {
         if (isRecording) voiceController?.cancel()
         cancelGenerationWatchdog()
-        roomWebSocket?.close(1000, "Activity destroyed")
         generationWebSocket?.close(1000, "Activity destroyed")
         progressBar?.destroy()
         progressBar = null
@@ -1769,112 +1715,14 @@ class ImmersiveActivity : AppSystemActivity() {
         promptWebView = null
         destroyReviewImagePanel()
         destroyWalkingImagePanel()
-        broadcastReceiver?.let { unregisterReceiver(it) }
-        nativeEntities.values.forEach { it.destroy() }
+        groundEntity?.destroy()
+        groundEntity = null
         roomLabelEntities.forEach { it.destroy() }
         roomLabelEntities.clear()
         roomLabelInfo.clear()
         houseGenerator?.clearAllEntities()
         activityJob.cancel()
         super.onDestroy()
-    }
-
-    private fun connectToRoom(roomId: String, userId: String) {
-        val token = BuildConfig.COLLAB_TOKEN
-        val query = "user_id=$userId" + if (token.isNotEmpty()) "&token=$token" else ""
-        val request = Request.Builder()
-            .url("$WS_URL/room/$roomId?$query")
-            .build()
-
-        roomWebSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                Log.i(TAG, "🌐 WebSocket Connected to room: $roomId")
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val json = JSONObject(text)
-                    val type = json.optString("type")
-                    
-                    if (type == "design_update") {
-                        handleRemoteDesignUpdate(json)
-                    } else if (type == "user_joined") {
-                        Log.i(TAG, "👥 User joined: ${json.optString("user_id")}")
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "❌ Failed to parse WS message", e)
-                }
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                Log.i(TAG, "🌐 WebSocket Closing: $reason")
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e(TAG, "🌐 WebSocket Failure", t)
-            }
-        })
-    }
-
-    private fun handleRemoteDesignUpdate(json: JSONObject) {
-        val elementId = json.optInt("element_id", -1)
-        val action = json.optString("action", "update")
-        val data = json.optJSONObject("data") ?: return
-
-        runOnUiThread {
-            when (action) {
-                "create" -> {
-                    val pos = data.getJSONObject("position")
-                    val dim = data.getJSONObject("dimensions")
-                    val x = pos.getDouble("x").toFloat()
-                    val y = pos.getDouble("y").toFloat()
-                    val z = pos.getDouble("z").toFloat()
-                    val dx = dim.getDouble("width").toFloat()
-                    val dy = dim.getDouble("height").toFloat()
-                    val dz = dim.getDouble("depth").toFloat()
-                    
-                    val newId = nativeAddElement(0, x, y, z, dx, dy, dz)
-                    createEntityForElement(id = newId, x = x, y = y, z = z, dx = dx, dy = dy, dz = dz)
-                }
-                "update" -> {
-                    val pos = data.getJSONObject("position")
-                    val x = pos.getDouble("x").toFloat()
-                    val y = pos.getDouble("y").toFloat()
-                    val z = pos.getDouble("z").toFloat()
-                    
-                    val existingData = nativeGetElementData(elementId) ?: return@runOnUiThread
-                    nativeUpdateElement(elementId, x, y, z, existingData[3], existingData[4], existingData[5])
-                    nativeEntities[elementId]?.setComponent(Transform(Pose(t = Vector3(x, y, z))))
-                }
-                "delete" -> {
-                    if (nativeRemoveElement(elementId)) {
-                        nativeEntities[elementId]?.destroy()
-                        nativeEntities.remove(elementId)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun broadcastDesignUpdate(id: Int, action: String, x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float) {
-        val update = JSONObject().apply {
-            put("type", "design_update")
-            put("element_id", id)
-            put("action", action)
-            put("data", JSONObject().apply {
-                put("position", JSONObject().apply {
-                    put("x", x)
-                    put("y", y)
-                    put("z", z)
-                })
-                put("dimensions", JSONObject().apply {
-                    put("width", dx)
-                    put("height", dy)
-                    put("depth", dz)
-                })
-            })
-        }
-        roomWebSocket?.send(update.toString())
     }
 
     override fun onSceneReady() {
@@ -1897,10 +1745,7 @@ class ImmersiveActivity : AppSystemActivity() {
         })
         skybox.setComponent(Visible(true))
 
-        android.os.Handler(Looper.getMainLooper()).postDelayed({ setupInitialConstruction() }, 500)
-
-        // ❌ REMOVED: Auto-load on startup - projects now loaded explicitly via dashboard
-        // android.os.Handler(Looper.getMainLooper()).postDelayed({ loadLatestProject() }, 2000)
+        groundEntity = createGround()
 
         // Create the prompt panel entity programmatically so the panel { } callback fires.
         // Scene-defined panel entities do NOT trigger panel { } — only Entity.create() does.
@@ -1926,8 +1771,6 @@ class ImmersiveActivity : AppSystemActivity() {
     }
 
     inner class ConstructionInputSystem : SystemBase() {
-        private var grabbedElementId = -1
-        private var grabOffset = Vector3(0f)
         private val leftState = ControllerState()
         private val rightState = ControllerState()
         private var xrayDebounceTimer = 0L
@@ -1935,6 +1778,8 @@ class ImmersiveActivity : AppSystemActivity() {
         private var roomLabelDebounceTimer = 0L
         private var prevButtonB = false
         private var prevLeftTrigger = false
+        /** The right hand's furniture press (trigger / grip / pinch) last frame. */
+        private var prevDragPress = false
         private var lastFrameNanos = 0L
         private var frameSeconds = 0f
         private val prevButtons = LongArray(2)
@@ -1948,8 +1793,9 @@ class ImmersiveActivity : AppSystemActivity() {
         //   points, or held (HAND_HOLD_MS) in a saved house = the grip (speak a change);
         //   left thumb swipes turn (left / right), step ahead (forward), go back to the
         //   panels (back); left thumb tap = x-ray. A left pinch dragged sideways
-        //   (HAND_DRAG_TURN_M) turns that way too, for headsets without thumb gestures. Panels and furniture are pinched / grabbed
-        //   through the SDK as with controllers.
+        //   (HAND_DRAG_TURN_M) turns that way too, for headsets without thumb gestures. Panels are
+        //   pinched / grabbed through the SDK as with controllers; a right pinch aimed at furniture
+        //   drags it (handleFurnitureDrag).
         private var thumbGestures = 0  // MicrogestureBits since the last frame
         private var leftPinchDown = false
         private var rightPinchDown = false
@@ -1990,8 +1836,8 @@ class ImmersiveActivity : AppSystemActivity() {
                         voiceState == VoiceState.CONFIRMING_TEXT2 ||
                         voiceState == VoiceState.CONFIRMING_REFINE ||
                         voiceState == VoiceState.REVIEWING_IMAGE
-                    // A pinch aimed at the dashboard is always a click there, never A: as A it
-                    // started recording, and loadProjectById ignored "Load to VR" while busy.
+                    // A pinch aimed at the dashboard is always a click there, never A (recording
+                    // would make the headset ignore "Load to VR").
                     // One aimed at furniture picks it up (or, quickly, turns it): not A either.
                     rightPinchOnPanel = (choosing && pointingAtPanel(pose)) || pointingAtDashboard(pose) ||
                         pointingAtFurniture(pose)
@@ -2068,8 +1914,6 @@ class ImmersiveActivity : AppSystemActivity() {
 
         override fun execute() {
             alignFacing()
-            if (!isLibraryLoaded) return
-            houseGenerator?.pollFurniture()
             if (teleportCheckFrames > 0 && --teleportCheckFrames == 0) {
                 val head = scene.getViewerPose()
                 Log.d(TAG, "🌀 After teleport: head ${head.t} fwd ${head.forward()} | " +
@@ -2109,10 +1953,6 @@ class ImmersiveActivity : AppSystemActivity() {
                     Log.d(TAG, "🎮 ${attachment.type} buttons: 0x${java.lang.Long.toHexString(buttons)}")
                 }
 
-                val p = transform.transform.t
-                val q = transform.transform.q
-                nativeSetControllerState(hand, buttons, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
-
                 if (hand == HAND_LEFT) {
                     updateControllerState(leftState, HAND_LEFT, transform.transform, buttons)
                     processLeftController(leftState)
@@ -2123,6 +1963,7 @@ class ImmersiveActivity : AppSystemActivity() {
             }
         }
 
+        /** Fill [state] from [hand]'s [buttons] and [pose]. */
         private fun updateControllerState(state: ControllerState, hand: Int, pose: Pose, buttons: Long) {
             val left = hand == HAND_LEFT
             state.buttonA = (buttons and BUTTON_A) != 0L
@@ -2138,6 +1979,7 @@ class ImmersiveActivity : AppSystemActivity() {
             state.pose = pose
         }
 
+        /** Left hand: walking, back to the panels, x-ray and room labels. */
         private fun processLeftController(state: ControllerState) {
             if (locomotionEnabled) {
                 // Explore mode: X = toggle x-ray, Y = toggle room label beacons,
@@ -2157,25 +1999,23 @@ class ImmersiveActivity : AppSystemActivity() {
                     roomLabelDebounceTimer = now
                     toggleRoomLabels()
                 }
-            } else {
-                // Construction mode: grip = grab/move, X = delete
-                handleGrabAndMove(state)
-                if (state.buttonX) handleDeletion(state.pose)
             }
         }
 
+        /** Right hand: furniture, voice, teleport and clearing the house. */
         private fun processRightController(state: ControllerState, controllerEntity: Entity) {
             // Sampled before handleVoiceInput, which may move a Retry/Edit press into a
             // clearable state within this same frame.
             val stateBefore = voiceState
             val bPressed = state.buttonB && !prevButtonB
             prevButtonB = state.buttonB
+            if (handleFurnitureDrag(state)) return
             handleVoiceInput(state, controllerEntity)
             if (locomotionEnabled) {
                 // Explore mode: trigger = teleport, B = clear house
                 val now = System.currentTimeMillis()
                 if (state.trigger && (now - teleportDebounceTimer > 300L) &&
-                    !pointingAtPanel(state.pose)) {
+                    !pointingAtPanel(state.pose) && !pointingAtFurniture(state.pose)) {
                     teleportDebounceTimer = now
                     handleTeleportation(state.pose)
                 }
@@ -2189,13 +2029,33 @@ class ImmersiveActivity : AppSystemActivity() {
                     Log.i(TAG, "🗑️ Button B — clearing house")
                     runOnUiThread { clearHouse() }
                 }
-            } else {
-                // Construction mode: trigger = place element, B = delete
-                if (state.trigger) handlePlacement(state.pose)
-                if (state.buttonB) handleDeletion(state.pose)
             }
         }
 
+        /**
+         * Furniture in a saved house: a press (trigger or grip, or a right pinch with hands)
+         * aimed at a piece picks it up, the ray slides it over the floor while held, and the
+         * release puts it down where it is (a quick press turns it 90°).
+         *
+         * @return True when the drag used this frame's right-hand input.
+         */
+        private fun handleFurnitureDrag(state: ControllerState): Boolean {
+            val generator = houseGenerator ?: return false
+            val pressing = if (usingHands) rightPinchDown else state.trigger || state.grip
+            val pressed = pressing && !prevDragPress
+            prevDragPress = pressing
+            if (generator.draggingFurniture) {
+                if (pressing) generator.dragFurniture(state.pose) else generator.endFurnitureDrag()
+                return true
+            }
+            val canMove = currentProjectId != null && !isRecording && !transcribing &&
+                (voiceState == VoiceState.READY_FOR_PROMPT2 || voiceState == VoiceState.WALKING)
+            if (!pressed || !canMove) return false
+            val piece = furnitureAt(state.pose) ?: return false
+            return generator.beginFurnitureDrag(piece, state.pose)
+        }
+
+        /** The voice flow's buttons for the current [voiceState]: record, confirm / retry, accept / edit. */
         private fun handleVoiceInput(state: ControllerState, controllerEntity: Entity) {
             val now = System.currentTimeMillis()
 
@@ -2342,156 +2202,26 @@ class ImmersiveActivity : AppSystemActivity() {
             promptWebView?.let { loadListeningHtml(it) }
             return true
         }
-
-        private fun handleGrabAndMove(state: ControllerState) {
-            if (state.grip && grabbedElementId == -1) {
-                val origin = state.pose.t
-                val forward = state.pose.forward()
-                grabbedElementId =
-                    nativeRaycast(origin.x, origin.y, origin.z, forward.x, forward.y, forward.z)
-                if (grabbedElementId != -1) {
-                    highlightElement(grabbedElementId, true)
-                    val data = nativeGetElementData(grabbedElementId)
-                    if (data != null) grabOffset =
-                        Vector3(data[0] - origin.x, data[1] - origin.y, data[2] - origin.z)
-                }
-            } else if (!state.grip && grabbedElementId != -1) {
-                highlightElement(grabbedElementId, false)
-                
-                // Broadcast the final update when released
-                val d = nativeGetElementData(grabbedElementId)
-                if (d != null) {
-                    broadcastDesignUpdate(grabbedElementId, "update", d[0], d[1], d[2], d[3], d[4], d[5])
-                }
-                
-                grabbedElementId = -1
-            } else if (grabbedElementId != -1) {
-                val targetPos =
-                    state.pose.t + state.pose.forward() * 3.0f + grabOffset
-                val snapped = nativeSnapToGrid(targetPos.x, targetPos.y, targetPos.z, 0.5f)
-                if (snapped != null) {
-                    val d = nativeGetElementData(grabbedElementId) ?: return
-                    nativeUpdateElement(
-                        grabbedElementId,
-                        snapped[0],
-                        snapped[1],
-                        snapped[2],
-                        d[3],
-                        d[4],
-                        d[5]
-                    )
-                    nativeEntities[grabbedElementId]?.setComponent(
-                        Transform(
-                            Pose(
-                                t = Vector3(
-                                    snapped[0],
-                                    snapped[1],
-                                    snapped[2]
-                                )
-                            )
-                        )
-                    )
-                }
-            }
-        }
-
-        private fun handlePlacement(pose: Pose) {
-            // A trigger press on a panel is a click, not a plank.
-            if (pointingAtPanel(pose)) return
-            val forward = pose.forward()
-            if (forward.y < -0.2f) {
-                val t = -pose.t.y / forward.y
-                if (t > 0 && t < 10.0f) {
-                    val fx = pose.t.x + forward.x * t
-                    val fz = pose.t.z + forward.z * t
-                    val snapped = nativeSnapToGrid(fx, 0f, fz, 0.5f)
-                    if (snapped != null) {
-                        val id = nativeAddElement(0, snapped[0], 0.8f, snapped[2], 0.4f, 1.6f, 0.1f)
-                        createEntityForElement(id, snapped[0], 0.8f, snapped[2], 0.4f, 1.6f, 0.1f)
-                        
-                        // Broadcast the creation
-                        broadcastDesignUpdate(id, "create", snapped[0], 0.8f, snapped[2], 0.4f, 1.6f, 0.1f)
-                    }
-                }
-            }
-        }
-
-        private fun handleDeletion(pose: Pose) {
-            val f = pose.forward()
-            val hitId = nativeRaycast(pose.t.x, pose.t.y, pose.t.z, f.x, f.y, f.z)
-            if (hitId != -1) {
-                if (nativeRemoveElement(hitId)) {
-                    nativeEntities[hitId]?.destroy()
-                    nativeEntities.remove(hitId)
-                    
-                    // Broadcast the deletion
-                    broadcastDesignUpdate(hitId, "delete", 0f, 0f, 0f, 0f, 0f, 0f)
-                }
-            }
-        }
     }
 
-    private fun setupInitialConstruction() {
-        if (!isLibraryLoaded) return
-        val floorId = nativeAddElement(1, 0f, -0.05f, 0f, 30f, 0.1f, 30f)
-        createEntityForElement(floorId, 0f, -0.05f, 0f, 30f, 0.1f, 30f, isFloor = true)
-        nativeFloorId = floorId
+    /**
+     * The plain grey floor round the origin, under the panels before a house is built (the
+     * house's own yard covers it after). Not grabbable: a pinch aimed at it must not slide it.
+     *
+     * @return The floor entity.
+     */
+    private fun createGround(): Entity = Entity.create().apply {
+        setComponent(Transform(Pose(t = Vector3(0f, -0.05f, 0f))))
+        setComponent(Mesh(mesh = "mesh://box".toUri()))
+        setComponent(centeredBox(Vector3(30f, 0.1f, 30f)))
+        setComponent(Material().apply {
+            baseColor = Color4(0.3f, 0.3f, 0.3f, 1.0f)
+            roughness = 0.5f
+        })
+        setComponent(Visible(true))
     }
 
-    /** Remove the planks placed in construction mode (or by collaborators); the floor stays. */
-    private fun clearPlacedElements() {
-        val placed = nativeEntities.keys.filter { it != nativeFloorId }
-        for (id in placed) {
-            if (isLibraryLoaded) nativeRemoveElement(id)
-            nativeEntities.remove(id)?.destroy()
-        }
-        if (placed.isNotEmpty()) Log.i(TAG, "🧹 Removed ${placed.size} placed element(s)")
-    }
-
-    private fun createEntityForElement(
-        id: Int,
-        x: Float,
-        y: Float,
-        z: Float,
-        dx: Float,
-        dy: Float,
-        dz: Float,
-        isFloor: Boolean = false
-    ) {
-        try {
-            val entity = Entity.create()
-            entity.setComponent(Transform(Pose(t = Vector3(x, y, z))))
-            entity.setComponent(Mesh(mesh = "mesh://box".toUri()))
-            entity.setComponent(centeredBox(Vector3(dx, dy, dz)))
-
-            entity.setComponent(Material().apply {
-                if (isFloor) {
-                    baseColor = Color4(0.3f, 0.3f, 0.3f, 1.0f)
-                    roughness = 0.5f
-                } else {
-                    baseColor = Color4(0.7f, 0.5f, 0.3f, 1.0f)
-                }
-                unlit = false
-            })
-            // Placed planks can be grabbed and moved; the floor stays put (a hand's pinch is
-            // a grab, so a grabbable floor slid about whenever a hand pinched while aimed at it).
-            if (!isFloor) entity.setComponent(Grabbable())
-            entity.setComponent(Visible(true))
-
-            nativeEntities[id] = entity
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to create entity $id", e)
-        }
-    }
-
-    private fun highlightElement(id: Int, h: Boolean) {
-        nativeEntities[id]?.let { e ->
-            val m = e.tryGetComponent<Material>() ?: return@let
-            m.unlit = h
-            e.setComponent(m)
-        }
-    }
-
+    /** Show ([show]) or remove the red recording dot on [controllerEntity] (or at [pose]). */
     private fun showVoiceIndicator(controllerEntity: Entity?, pose: Pose, show: Boolean) {
         if (show) {
             if (voiceIndicator != null) return
@@ -2730,7 +2460,6 @@ class ImmersiveActivity : AppSystemActivity() {
                         allowContentAccess = true
                     }
                     
-                    // Enable remote debugging for WebView (helps diagnose issues)
                     WebView.setWebContentsDebuggingEnabled(true)
                     
                     // JS interface enables Android.confirm() / Android.retry() from confirmation HTML
