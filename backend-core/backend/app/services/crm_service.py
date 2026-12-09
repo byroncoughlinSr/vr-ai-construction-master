@@ -42,11 +42,13 @@ class CrmError(ValueError):
 
 
 def check_choice(value: Optional[str], allowed: tuple[str, ...], what: str) -> None:
+    """Raise CrmError unless ``value`` is None or one of ``allowed`` (``what`` names it)."""
     if value is not None and value not in allowed:
         raise CrmError(f"Unknown {what} '{value}' (expected one of: {', '.join(allowed)})")
 
 
 def serialize_activity(activity: ClientActivity) -> dict:
+    """``activity`` as the API returns it."""
     return {
         "id": activity.id,
         "client_id": activity.client_id,
@@ -61,6 +63,7 @@ def serialize_activity(activity: ClientActivity) -> dict:
 
 
 def serialize_client(client: Client, with_activities: bool = False) -> dict:
+    """``client`` as the API returns it, with its activities when ``with_activities``."""
     data = {
         "id": client.id,
         "name": client.name,
@@ -100,10 +103,12 @@ def serialize_client(client: Client, with_activities: bool = False) -> dict:
 
 
 def _now() -> datetime:
+    """The time now, in UTC."""
     return datetime.now(timezone.utc)
 
 
 def log_activity(client: Client, kind: str, summary: str, **fields) -> ClientActivity:
+    """Add an activity of ``kind`` with ``summary`` to ``client`` (a contact updates ``last_contact_at``). Returns it, not yet committed."""
     check_choice(kind, ACTIVITY_KINDS, "activity kind")
     check_choice(fields.get("sentiment"), SENTIMENTS, "sentiment")
     activity = ClientActivity(kind=kind, summary=summary, **fields)

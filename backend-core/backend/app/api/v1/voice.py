@@ -24,6 +24,7 @@ def get_whisper_model():
 
 
 def _load_whisper_model_locked():
+    """Load the faster-whisper model once (the caller holds the lock). Returns it; raises when it can't load."""
     global WHISPER_MODEL
     if WHISPER_MODEL is None:
         try:
@@ -105,6 +106,7 @@ async def transcribe_audio(
         # Whisper is CPU-bound for seconds (and segments decode lazily as they are
         # iterated), so all of it runs in a worker thread, not on the event loop.
         def transcribe_sync():
+            """Transcribe the recording. Returns its segments and Whisper's info."""
             whisper_model = get_whisper_model()
             segments, info = whisper_model.transcribe(temp_path, beam_size=5)
             collected = [
@@ -233,8 +235,8 @@ async def generate_image_from_prompt(text: str, project_id: Optional[int] = None
 
         logger.info(f"🎨 Enhanced prompt: '{enhanced_prompt}'")
 
-        # Progress callback function
         async def progress_callback(progress_data):
+            """Send ``progress_data`` to the generation's clients."""
             await send_image_progress_update(generation_id, progress_data)
 
         # Generate image with progress tracking

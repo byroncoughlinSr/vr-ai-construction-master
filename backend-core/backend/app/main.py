@@ -83,6 +83,7 @@ app.add_middleware(
 # Request logging middleware
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
+    """Give the request an id, log it with its status and time, and return the response with an ``X-Request-ID`` header."""
     start_time = time.time()
     request_id = str(uuid.uuid4())
 

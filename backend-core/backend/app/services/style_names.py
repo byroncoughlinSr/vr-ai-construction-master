@@ -27,6 +27,7 @@ def find_style(styles: list[dict], name: Any) -> dict | None:
         return exact
 
     def contains(outer: str, inner: str) -> bool:
+        """Whether ``inner`` occurs in ``outer`` as whole words."""
         return bool(inner) and re.search(rf"\b{re.escape(inner)}\b", outer) is not None
 
     return max(

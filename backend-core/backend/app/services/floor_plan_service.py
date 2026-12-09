@@ -61,9 +61,11 @@ def rename_rooms(structure: dict, renames: Any) -> dict:
         return structure
 
     def renamed(name: Any) -> Any:
+        """``name`` as ``mapping`` renames it (matched in lower case)."""
         return mapping.get(name.strip().lower(), name) if isinstance(name, str) else name
 
     def walk(node: Any) -> None:
+        """Rename the rooms in layout ``node`` and its parts and rectangles."""
         if isinstance(node, dict):
             if isinstance(node.get("room"), str):
                 node["room"] = renamed(node["room"])
@@ -150,6 +152,7 @@ def validate_structure(structure: Any) -> dict:
 
 
 def current_floor_plan(db: Session, project_id: int) -> FloorPlan | None:
+    """The project's highest floor-plan version, or None."""
     return (
         db.query(FloorPlan)
         .filter(FloorPlan.project_id == project_id)
@@ -391,6 +394,7 @@ def site_summary(plan: FloorPlan, plant_models: list[str] | None = None,
     geometry = build_geometry_from_rooms(rooms_ft=list(plan.rooms or []), layout=plan.layout)
 
     def ft(v: float) -> float:
+        """Metres ``v`` in feet, to one place."""
         return round(v / FT_TO_M, 1)
 
     bounds = [r["bounds"] for r in geometry["rooms"]] + [a["bounds"] for a in geometry["open_areas"]]
@@ -490,6 +494,7 @@ def _walls_by_room(geometry: dict, names: dict[int, str]) -> dict[int, dict]:
             walls[room["id"]] = sides
 
     def side_of(room_id: int, position: dict, rotation: float) -> str | None:
+        """Which side of room ``room_id`` a wall at ``position`` turned ``rotation`` is on."""
         b = rooms[room_id - 1]["bounds"]
         if round(rotation) % 180 == 0:  # runs along x: a front or back wall
             return "front" if abs(position["z"] - b["z0"]) < abs(position["z"] - b["z1"]) else "back"
@@ -524,6 +529,7 @@ def _walls_by_room(geometry: dict, names: dict[int, str]) -> dict[int, dict]:
 
 
 def serialize(plan: FloorPlan) -> dict:
+    """``plan`` as the API returns it."""
     return {
         "id": plan.id,
         "project_id": plan.project_id,

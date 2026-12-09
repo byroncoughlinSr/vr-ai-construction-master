@@ -42,6 +42,7 @@ class PMUnavailable(Exception):
 
 class PMClient:
     def __init__(self, url: str, timeout: float = 15.0, transport: Optional[httpx.BaseTransport] = None):
+        """A client for the pm-mcp server at ``url`` (``transport`` for tests)."""
         self.url = url
         self._http = httpx.Client(timeout=timeout, transport=transport)
         self._session_id: Optional[str] = None
@@ -49,11 +50,13 @@ class PMClient:
         self._lock = threading.Lock()
 
     def close(self) -> None:
+        """Close the HTTP connection."""
         self._http.close()
 
     # -- protocol -----------------------------------------------------------
 
     def _headers(self) -> dict:
+        """The MCP request headers, with the session id once there is one."""
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "MCP-Protocol-Version": PROTOCOL_VERSION}
         if self._session_id:
@@ -61,6 +64,7 @@ class PMClient:
         return headers
 
     def _post(self, payload: dict) -> httpx.Response:
+        """POST ``payload``; raises PMUnavailable when pm-mcp can't be reached."""
         try:
             return self._http.post(self.url, json=payload, headers=self._headers())
         except httpx.HTTPError as e:
@@ -79,6 +83,7 @@ class PMClient:
         return response.json()
 
     def _request(self, method: str, params: dict) -> dict:
+        """One JSON-RPC ``method`` call with ``params``. Returns its result; raises PMError, or _SessionExpired."""
         self._next_id += 1
         response = self._post({"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params})
         if response.status_code in (400, 404) and self._session_id:
@@ -91,6 +96,7 @@ class PMClient:
         return message["result"]
 
     def _initialize(self) -> None:
+        """Open an MCP session (initialize, then the initialized notification)."""
         self._session_id = None
         self._next_id += 1
         response = self._post({

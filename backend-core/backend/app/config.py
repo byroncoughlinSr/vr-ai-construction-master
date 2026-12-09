@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     # AI service URLs
     ollama_url: str = "http://localhost:11434"
-    # Use the 8b tag exactly; llama3.1:latest was getting OOM-killed.
+    # Use the 8b tag exactly: llama3.1:latest runs out of memory here.
     ollama_model: str = "llama3.1:8b"
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-2.5-flash"

@@ -18,6 +18,7 @@ class ConnectionManager:
     """Manages WebSocket connections for real-time collaboration."""
 
     def __init__(self):
+        """No rooms or connections yet."""
         self.active_connections: Dict[str, List[WebSocket]] = {}  # room_id -> list of connections
         self.user_rooms: Dict[WebSocket, str] = {}  # connection -> room_id
 
@@ -118,6 +119,7 @@ _finished_at: Dict[str, float] = {}
 
 
 def _forget_old_generations() -> None:
+    """Drop finished generations' results older than ``FINISHED_GENERATION_TTL_SECONDS``."""
     cutoff = time.monotonic() - FINISHED_GENERATION_TTL_SECONDS
     for gen_id in [g for g, t in _finished_at.items() if t < cutoff]:
         _finished_at.pop(gen_id, None)

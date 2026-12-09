@@ -63,6 +63,7 @@ class AIPlanningService:
     """Service for construction planning using LLM models."""
 
     def __init__(self):
+        """Set up every planner whose key or server is configured (Claude, Groq, Ollama, Gemini)."""
         self.claude_available = False
         self.groq_available = False
         self._ollama_up = False
@@ -110,6 +111,7 @@ class AIPlanningService:
     OLLAMA_REPROBE_S = 30.0
 
     def _probe_ollama(self) -> None:
+        """Ask the Ollama server whether it is up (short timeout) and remember when."""
         self._ollama_checked_at = time.monotonic()
         try:
             self._ollama_probe_client.list()
@@ -123,6 +125,7 @@ class AIPlanningService:
     def ollama_available(self) -> bool:
         # Re-probe while down, so an Ollama started after uvicorn is picked up
         # without restarting the backend.
+        """Whether Ollama is up, asking again at most every ``OLLAMA_REPROBE_S`` while it is down."""
         if not self._ollama_up and time.monotonic() - self._ollama_checked_at > self.OLLAMA_REPROBE_S:
             self._probe_ollama()
         return self._ollama_up
@@ -383,6 +386,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             # the SDK from refusing a large max_tokens. A safety-classifier decline
             # is re-run server-side on Anthropic's recommended model ("default").
             async def _stream():
+                """Stream Claude's answer. Returns the final message."""
                 async with self.claude_client.beta.messages.stream(
                     model=settings.anthropic_model,
                     max_tokens=32000,
@@ -432,6 +436,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             extra: Dict[str, Any] = {}
 
             def _groq_generate():
+                """Ask Groq for the plan (JSON mode). Returns its response."""
                 return self.groq_client.chat.completions.create(
                     model=settings.groq_model,
                     messages=[{'role': 'user', 'content': prompt}],
@@ -540,6 +545,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             loop = asyncio.get_running_loop()
             
             def _ollama_generate():
+                """Ask Ollama for the plan (JSON format). Returns its response."""
                 return self.ollama_client.chat(
                     model=settings.ollama_model,
                     messages=[{
@@ -770,6 +776,7 @@ FLOOR PLAN DESIGN (all sizes in feet):
         timeline_weeks: Optional[int],
         constraints: Optional[List[str]],
     ) -> str:
+        """The project's description, budget, timeline and constraints as the prompt's opening lines."""
         brief = f"PROJECT DESCRIPTION: {project_description}\n\n"
         if budget:
             brief += f"BUDGET: ${budget:,.2f}\n"

@@ -115,10 +115,12 @@ MAX_ABS_FT = 400.0  # nothing further than this from the house
 # --- Cleaning the description --------------------------------------------------
 
 def _key(value: Any) -> str:
+    """``value`` as a lower-case key with spaces and dashes as underscores."""
     return re.sub(r"[\s-]+", "_", str(value or "").strip().lower())
 
 
 def _choice(value: Any, options, default: str | None) -> str | None:
+    """The one of ``options`` ``value`` names (ignoring spaces and underscores), else ``default``."""
     key = _key(value)
     for option in options:
         if key == option or key.replace("_", "") == option.replace("_", ""):
@@ -147,17 +149,20 @@ def color_hex(value: Any, default: str) -> str:
 
 
 def _rgb(hex_color: str) -> dict:
+    """``hex_color`` as ``{r, g, b}`` from 0 to 1."""
     h = hex_color.lstrip("#")
     return {k: round(int(h[i:i + 2], 16) / 255, 3) for k, i in (("r", 0), ("g", 2), ("b", 4))}
 
 
 def _shade(hex_color: str, factor: float) -> str:
+    """``hex_color`` with each channel times ``factor``."""
     h = hex_color.lstrip("#")
     parts = [min(255, max(0, round(int(h[i:i + 2], 16) * factor))) for i in (0, 2, 4)]
     return "#" + "".join(f"{p:02x}" for p in parts)
 
 
 def _num(value: Any) -> float | None:
+    """``value`` as a number, or None."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -166,6 +171,7 @@ def _num(value: Any) -> float | None:
 
 
 def _pt(raw: Any) -> dict | None:
+    """A point ``{x, z}`` (feet) from ``{x, z}`` or ``[x, z]``, or None."""
     if isinstance(raw, dict):
         x, z = _num(raw.get("x")), _num(raw.get("z"))
     elif isinstance(raw, (list, tuple)) and len(raw) >= 2:
@@ -176,6 +182,7 @@ def _pt(raw: Any) -> dict | None:
 
 
 def _clean_item(raw: Any) -> dict | None:
+    """One landscape item as the AI sent it, cleaned (type, position or points, size, plant, colour), or None when unusable."""
     if not isinstance(raw, dict):
         return None
     kind = _key(raw.get("type"))
@@ -288,6 +295,7 @@ MAX_TILES = 300  # per surface; tiles grow to stay under it
 
 def _box(center: tuple[float, float, float], size: tuple[float, float, float], color: str,
          yaw: float = 0.0, walkable: bool = False, kind: str = "landscape") -> dict:
+    """A box part centred at ``center`` (metres) of ``size``, turned ``yaw``, of ``kind``; ``walkable`` ones take the teleport."""
     part = {
         "shape": "box",
         "center": {"x": round(center[0], 4), "y": round(center[1], 4), "z": round(center[2], 4)},
@@ -341,10 +349,12 @@ class _Mesh:
     """Triangles, both windings, with flat normals: the headset draws them as-is."""
 
     def __init__(self):
+        """An empty triangle mesh."""
         self.positions: list[float] = []
         self.normals: list[float] = []
 
     def tri(self, a, b, c):
+        """Add triangle ``a``, ``b``, ``c`` with its flat normal."""
         ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
         vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
@@ -360,10 +370,12 @@ class _Mesh:
             self.normals += [round(-v, 4) for v in n]
 
     def quad(self, a, b, c, d):
+        """Add quad ``a``–``d`` as two triangles."""
         self.tri(a, b, c)
         self.tri(a, c, d)
 
     def out(self, color: str) -> dict | None:
+        """``{positions, normals, color}`` for the geometry, or None when empty."""
         if not self.positions:
             return None
         return {
@@ -393,6 +405,7 @@ def _roof_section(rect: dict, height: float, roof: dict, roof_mesh: _Mesh, gable
     along_x = (x1 - x0) >= (z1 - z0)
 
     def P(a: float, c: float, y: float):
+        """The point at ``a`` along the ridge, ``c`` across it, height ``y``."""
         return (a, y, c) if along_x else (c, y, a)
 
     a0, a1, c0, c1 = (x0, x1, z0, z1) if along_x else (z0, z1, x0, x1)
@@ -404,6 +417,7 @@ def _roof_section(rect: dict, height: float, roof: dict, roof_mesh: _Mesh, gable
     if style == "shed":
         # One plane rising from the front (c0) to the back (c1).
         def y_at(c: float) -> float:
+            """The roof's height at ``c`` across it."""
             return height + (c - wc0) * slope
 
         roof_mesh.quad(P(a0, c0, y_at(c0)), P(a1, c0, y_at(c0)), P(a1, c1, y_at(c1)), P(a0, c1, y_at(c1)))
@@ -458,6 +472,7 @@ def _bay_roof(info: dict, height: float, roof: dict, mesh: _Mesh):
     s1 = length + e
 
     def at(s: float, d: float, y: float):
+        """The point ``s`` along the bay's wall and ``d`` out from it, at height ``y``."""
         return (a["x"] + ux * s + nx * d, y, a["z"] + uz * s + nz * d)
 
     mesh.quad(at(s0, 0, top), at(s1, 0, top), at(s1, depth + e, height), at(s0, depth + e, height))
@@ -492,6 +507,7 @@ def wall_skins(rect: dict, height: float, openings: list[dict], shared: dict, co
                 hi += ext
 
             def piece(a: float, b: float, y0: float, y1: float):
+                """Add the finish piece from ``a`` to ``b`` along the wall, ``y0`` to ``y1`` high, if it has any size."""
                 if b - a <= _EPS or y1 - y0 <= _EPS:
                     return
                 if axis == "x":
@@ -540,6 +556,7 @@ def bay_skins(walls: list[dict], rect: dict, color: str) -> list[dict]:
 # Landscaping -------------------------------------------------------------------------
 
 def _m(feet: float) -> float:
+    """``feet`` in metres."""
     return feet * FT_TO_M
 
 
@@ -561,6 +578,7 @@ def _local(cx: float, cz: float, yaw: float, u: float, v: float) -> tuple[float,
 
 
 def _surface_parts(item: dict) -> list[dict]:
+    """The parts of a flat surface item (lawn, path, driveway, patio, deck, flower bed, pool): its slab, a pool's water and coping, a bed's plants."""
     kind = item["type"]
     material = item.get("material") or _SURFACE_MATERIAL[kind]
     color = item.get("color") or SURFACE_MATERIALS[material]
@@ -612,6 +630,7 @@ def _surface_parts(item: dict) -> list[dict]:
 
 
 def _line_parts(item: dict) -> list[dict]:
+    """The parts of a line item (hedge, fence, garden wall) along its points."""
     kind = item["type"]
     h_ft, w_ft, default_color = _LINE_DEFAULTS[kind]
     height, width = _m(item.get("height", h_ft)), _m(item.get("width", w_ft))
@@ -656,6 +675,7 @@ def _clear_of_house(x: float, z: float, radius: float, rects: list[dict]) -> tup
     boxes = [(r["x0"] - pad, r["x1"] + pad, r["z0"] - pad, r["z1"] + pad) for r in rects]
 
     def inside(px: float, pz: float) -> bool:
+        """Whether (``px``, ``pz``) is inside any room's foundation."""
         return any(x0 < px < x1 and z0 < pz < z1 for x0, x1, z0, z1 in boxes)
 
     if not inside(x, z):

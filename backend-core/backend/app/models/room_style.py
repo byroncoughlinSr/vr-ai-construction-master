@@ -24,4 +24,5 @@ class RoomStyle(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<RoomStyle(id={self.id}, name='{self.name}', room_type='{self.room_type}')>"

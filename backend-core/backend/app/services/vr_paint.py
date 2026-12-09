@@ -47,6 +47,7 @@ _DARK = ("dark", "deep")
 
 
 def _mix(hex_color: str, toward: str, t: float) -> str:
+    """``hex_color`` moved ``t`` (0–1) of the way toward ``toward``."""
     a, b = hex_color.lstrip("#"), toward.lstrip("#")
     parts = [round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (0, 2, 4)]
     return "#" + "".join(f"{p:02x}" for p in parts)
@@ -177,6 +178,7 @@ def _side_of(wall: dict, b: dict) -> str | None:
 
 
 def _wall_quad(m: PlantMesh, color: str, wall: dict, b: dict, side: str | None, wt: float, c: tuple[float, float]):
+    """Add the paint for room wall ``wall`` (on ``side`` of bounds ``b``, ``wt`` in from it, about centre ``c``) to ``m``, clipped inside the corners."""
     s, e = wall["start"], wall["end"]
     ax, az, bx, bz = s["x"], s["z"], e["x"], e["z"]
     if side in ("front", "back"):  # inside the corners the side walls fill

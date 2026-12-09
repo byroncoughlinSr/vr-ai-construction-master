@@ -18,25 +18,30 @@ from PIL import Image
 
 
 def _step(x, a: float, b: float):
+    """Smoothstep of ``x`` from ``a`` (0) to ``b`` (1)."""
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
 
 
 def _rgb(hex_color: str) -> np.ndarray:
+    """``hex_color`` as an RGB array from 0 to 1."""
     h = hex_color.lstrip("#")
     return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], dtype=float) / 255
 
 
 def _hex(rgb) -> str:
+    """RGB (0–1) as a hex colour."""
     return "#" + "".join(f"{int(round(c * 255)):02x}" for c in np.clip(rgb, 0, 1))
 
 
 def _geometries(path: Path) -> tuple[trimesh.Scene, list[trimesh.Trimesh]]:
+    """The scene at ``path`` and its triangle meshes."""
     scene = trimesh.load(path, force="scene")
     return scene, [g for g in scene.geometry.values() if isinstance(g, trimesh.Trimesh)]
 
 
 def _texture(g: trimesh.Trimesh) -> Image.Image | None:
+    """Mesh ``g``'s base colour texture, or None."""
     material = getattr(g.visual, "material", None)
     image = getattr(material, "baseColorTexture", None) if material is not None else None
     if image is None and material is not None:
@@ -88,6 +93,7 @@ def _weight(rgb: np.ndarray, source: np.ndarray, tolerance: float) -> np.ndarray
     """How much each colour counts as ``source`` (0..1): close in hue/saturation
     (brightness-free chromaticity) and roughly as bright, wider with ``tolerance``."""
     def chroma(c):
+        """Colours ``c`` with their brightness divided out."""
         return c / np.maximum(c.sum(axis=-1, keepdims=True), 1e-6)
 
     d_chroma = np.linalg.norm(chroma(rgb) - chroma(source), axis=-1)
@@ -98,6 +104,7 @@ def _weight(rgb: np.ndarray, source: np.ndarray, tolerance: float) -> np.ndarray
 
 
 def _replace(rgb: np.ndarray, source: np.ndarray, target: np.ndarray, tolerance: float) -> tuple[np.ndarray, np.ndarray]:
+    """``rgb`` with what is near ``source`` (within ``tolerance``) turned to ``target``, shading kept. Returns the new colours and their weights."""
     w = _weight(rgb, source, tolerance)
     # Shading kept: a pixel darker than the picked colour stays that much darker.
     shade = np.clip(rgb.max(axis=-1) / max(source.max(), 1e-3), 0.0, 1.0)

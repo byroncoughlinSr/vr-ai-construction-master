@@ -99,14 +99,17 @@ def as_date(value: Any) -> Optional[date]:
 
 
 def at_midnight(day: date) -> datetime:
+    """``day`` as midnight UTC."""
     return datetime.combine(day, time(), tzinfo=timezone.utc)
 
 
 def iso(value: Any) -> Optional[str]:
+    """``value`` in ISO format, or None."""
     return value.isoformat() if value is not None else None
 
 
 def check(value: Optional[str], allowed: Iterable[str], what: str) -> None:
+    """Raise ControlsError unless ``value`` is None or one of ``allowed`` (``what`` names it in the message)."""
     if value is not None and value not in allowed:
         raise ControlsError(f"Unknown {what} '{value}' (expected one of: {', '.join(allowed)})")
 
@@ -125,6 +128,7 @@ class Plan:
 
     @classmethod
     def from_export(cls, export: dict) -> "Plan":
+        """A plan from pm-mcp's ``export_project`` answer: milestones with their tasks, and the records."""
         tasks_by_phase: dict[int, list[dict]] = {}
         for task in export["tasks"]:
             if task.get("milestone_id") is not None:
@@ -135,12 +139,14 @@ class Plan:
         return cls(export["project"]["id"], export["project"].get("details") or {}, phases, export["records"])
 
     def phase(self, phase_id: int) -> dict:
+        """The phase (milestone) ``phase_id``; raises NotFound."""
         found = next((p for p in self.phases if p["id"] == phase_id), None)
         if found is None:
             raise NotFound("Phase not found")
         return found
 
     def task(self, task_id: int) -> tuple[dict, dict]:
+        """Task ``task_id`` and its phase; raises NotFound."""
         for p in self.phases:
             for t in p["tasks"]:
                 if t["id"] == task_id:
@@ -148,25 +154,31 @@ class Plan:
         raise NotFound("Task not found")
 
     def tasks(self) -> list[dict]:
+        """Every task of every phase."""
         return [t for p in self.phases for t in p["tasks"]]
 
     def of_type(self, rtype: str) -> list[dict]:
+        """The records of pm-mcp type ``rtype``."""
         return [r for r in self.records if r["type"] == rtype]
 
     def record(self, record_id: int, rtype: str, what: str) -> dict:
+        """Record ``record_id`` of type ``rtype``; raises NotFound naming it ``what``."""
         found = next((r for r in self.records if r["id"] == record_id and r["type"] == rtype), None)
         if found is None:
             raise NotFound(f"{what} not found")
         return found
 
     def expenses(self) -> list[dict]:
+        """The budget records that are expenses."""
         return [r for r in self.of_type("budget_item") if r["data"].get("line") == "expense"]
 
     def budget_lines(self, phase_id: Optional[int] = None) -> list[dict]:
+        """The budget lines (not expenses), only ``phase_id``'s when given."""
         lines = [r for r in self.of_type("budget_item") if r["data"].get("line") != "expense"]
         return lines if phase_id is None else [r for r in lines if r["milestone_id"] == phase_id]
 
     def phase_name(self, phase_id: Optional[int]) -> Optional[str]:
+        """The name of phase ``phase_id``, or None."""
         return next((p["name"] for p in self.phases if p["id"] == phase_id), None)
 
 
@@ -203,6 +215,7 @@ def ensure_pm_project(db: Session, pm: PMClient, project: Project) -> int:
 
 
 def load_plan(pm: PMClient, project: Project) -> Plan:
+    """The project's plan from pm-mcp (an empty Plan before it has one). Raises PMUnavailable."""
     if not project.pm_project_id:
         return Plan()
     return Plan.from_export(pm.call("export_project", project_id=project.pm_project_id))
@@ -211,15 +224,18 @@ def load_plan(pm: PMClient, project: Project) -> Plan:
 # --- schedule --------------------------------------------------------------
 
 def task_days(task: dict) -> float:
+    """A task's duration in days (at least 1)."""
     days = task.get("duration_days")
     return float(days) if days and days > 0 else 1.0
 
 
 def _counted(tasks: list[dict]) -> list[dict]:
+    """``tasks`` without the cancelled ones."""
     return [t for t in tasks if t["status"] != "cancelled"]
 
 
 def _earned_fraction(task: dict) -> float:
+    """How much of a task is earned by the 50/50 rule: 0, 0.5 once started, 1 when done."""
     if task["status"] == "done":
         return 1.0
     if task["status"] in ("in_progress", "review"):
@@ -256,6 +272,7 @@ def phase_dates(phase: dict) -> tuple[Optional[date], Optional[date]]:
 
 
 def phase_days(phase: dict) -> float:
+    """A phase's length in days: its tasks' durations, else its planned dates."""
     tasks = _counted(phase["tasks"])
     if tasks:
         return sum(task_days(t) for t in tasks)
@@ -266,6 +283,7 @@ def phase_days(phase: dict) -> float:
 
 
 def phase_status(phase: dict) -> str:
+    """pending, in_progress or completed, from the phase's tasks (or its progress when it has none)."""
     tasks = _counted(phase["tasks"])
     if not tasks:
         progress = phase_progress(phase)
@@ -289,10 +307,12 @@ def _planned_fraction(start: Optional[date], end: Optional[date], today: date) -
 
 
 def _is_late(planned_end: Optional[date], done: bool, today: date) -> bool:
+    """Whether something due ``planned_end`` and not ``done`` is past due on ``today``."""
     return bool(planned_end and planned_end < today and not done)
 
 
 def serialize_task(task: dict, phase: dict, today: date) -> dict:
+    """Task ``task`` of ``phase`` as the API returns it (dates, status, ``is_late``)."""
     done = task["status"] == "done"
     return {
         "id": task["id"],
@@ -318,10 +338,12 @@ def serialize_task(task: dict, phase: dict, today: date) -> dict:
 
 
 def phase_budget(plan: Plan, phase: dict) -> float:
+    """A phase's budget: its budget lines' total."""
     return sum(r["data"].get("budgeted", 0.0) for r in plan.budget_lines(phase["id"]))
 
 
 def _actual_by_phase(plan: Plan) -> dict[int, float]:
+    """Actual cost recorded on budget items, by phase id."""
     totals: dict[int, float] = {}
     for r in plan.of_type("budget_item"):
         if r["milestone_id"]:
@@ -330,6 +352,7 @@ def _actual_by_phase(plan: Plan) -> dict[int, float]:
 
 
 def serialize_phase(plan: Plan, phase: dict, today: date) -> dict:
+    """``phase`` as the API returns it: dates, progress, status, budget and its tasks."""
     progress = phase_progress(phase)
     start, end = phase_dates(phase)
     tasks = _counted(phase["tasks"])
@@ -356,6 +379,7 @@ def serialize_phase(plan: Plan, phase: dict, today: date) -> dict:
 
 
 def schedule_summary(plan: Plan, today: date) -> dict:
+    """The whole plan: progress, baseline dates, days, phase count, the current phase and task counts."""
     phases = plan.phases
     tasks = _counted(plan.tasks())
     total_days = sum(phase_days(p) for p in phases)
@@ -386,6 +410,7 @@ def schedule_summary(plan: Plan, today: date) -> dict:
 
 
 def schedule(plan: Plan, project: Project, today: date) -> dict:
+    """The schedule page's data: summary and every phase with its tasks."""
     return {
         "project_id": project.id,
         "pm_project_id": plan.pm_project_id,
@@ -434,6 +459,7 @@ def _chain_predecessor(plan: Plan, phase: dict) -> Optional[int]:
 
 
 def create_phase(pm: PMClient, plan: Plan, data: dict) -> int:
+    """Add a phase (pm-mcp milestone) from ``data`` (name, description, dates, budgeted cost). Returns its id."""
     milestone = pm.call("create_milestone", project_id=plan.pm_project_id, name=data["name"],
                         description=data.get("description") or "", actor=ACTOR)
     if data.get("budgeted_cost"):
@@ -459,6 +485,7 @@ def _set_phase_budget(pm: PMClient, plan: Plan, phase: dict, total: float) -> No
 
 
 def update_phase(pm: PMClient, plan: Plan, phase: dict, data: dict) -> None:
+    """Change ``phase`` from ``data`` (name, description, planned dates, budgeted cost)."""
     details = {}
     for key in ("planned_start_date", "planned_end_date"):
         if key in data:
@@ -473,6 +500,7 @@ def update_phase(pm: PMClient, plan: Plan, phase: dict, data: dict) -> None:
 
 
 def _task_fields(data: dict) -> dict:
+    """The pm-mcp task fields for the API's task ``data`` (names, priority and dates translated)."""
     fields = {
         "title": data.get("name"),
         "description": data.get("description"),
@@ -490,6 +518,7 @@ def _task_fields(data: dict) -> dict:
 
 
 def create_task(pm: PMClient, plan: Plan, phase: dict, data: dict) -> int:
+    """Add a task from ``data`` to ``phase``, chained after the phase's last one (and gated when it requires an inspection). Returns its id."""
     check(data.get("priority"), TASK_PRIORITIES, "priority")
     predecessor = _chain_predecessor(plan, phase)
     fields = {k: v for k, v in _task_fields(data).items() if v not in (None, "")}
@@ -512,6 +541,7 @@ def create_task(pm: PMClient, plan: Plan, phase: dict, data: dict) -> int:
 
 
 def _ensure_inspection(pm: PMClient, plan: Plan, task_id: int, title: str, phase_id: int) -> None:
+    """Give gate task ``task_id`` a linked inspection record called ``title`` unless it has one."""
     if not any(r["task_id"] == task_id for r in plan.of_type("inspection")):
         pm.call("create_record", project_id=plan.pm_project_id, record_type="inspection", title=title,
                 task_id=task_id, milestone_id=phase_id, data={"inspection_type": title}, actor=ACTOR)
@@ -590,6 +620,7 @@ def add_expense(pm: PMClient, plan: Plan, data: dict) -> dict:
 
 
 def serialize_expense(plan: Plan, record: dict) -> dict:
+    """Expense ``record`` as the API returns it, with its phase's name."""
     d = record["data"]
     return {
         "id": record["id"],
@@ -608,6 +639,7 @@ def serialize_expense(plan: Plan, record: dict) -> dict:
 
 
 def serialize_change_order(project: Project, record: dict) -> dict:
+    """Change order ``record`` as the API returns it."""
     d = record["data"]
     return {
         "id": record["id"],
@@ -627,6 +659,7 @@ def serialize_change_order(project: Project, record: dict) -> dict:
 
 
 def change_order_fields(data: dict, status_changed: bool) -> dict:
+    """The pm-mcp record data for change order ``data`` (stamping the decision date when ``status_changed``)."""
     fields = {k: data[k] for k in ("description", "requested_by", "floor_plan_version") if k in data}
     if data.get("cost_impact") is not None:
         fields["cost_impact"] = float(data["cost_impact"])
@@ -639,6 +672,7 @@ def change_order_fields(data: dict, status_changed: bool) -> dict:
 
 
 def _ratio(numerator: float, denominator: Optional[float]) -> Optional[float]:
+    """``numerator`` / ``denominator`` to 2 places, or None when the denominator is 0 or None."""
     return round(numerator / denominator, 2) if denominator else None
 
 
@@ -746,6 +780,7 @@ def permit_fields(data: dict) -> tuple[dict, Optional[str]]:
 
 
 def serialize_permit(project: Project, record: dict) -> dict:
+    """Permit ``record`` as the API returns it."""
     d = record["data"]
     return {
         "id": record["id"],
@@ -769,6 +804,7 @@ def serialize_permit(project: Project, record: dict) -> dict:
 
 
 def inspection_fields(data: dict) -> dict:
+    """The pm-mcp record data for the API's inspection ``data``."""
     out: dict = {}
     mapping = {"inspection_type": "inspection_type", "description": "description", "permit_id": "permit_id",
                "inspector_name": "inspector", "result_details": "result_notes",
@@ -785,6 +821,7 @@ def inspection_fields(data: dict) -> dict:
 
 
 def serialize_inspection(project: Project, plan: Plan, record: dict) -> dict:
+    """Inspection ``record`` as the API returns it, with its permit's number and its attempts."""
     d = record["data"]
     permit = next((r for r in plan.of_type("permit") if r["id"] == d.get("permit_id")), None)
     attempts = d.get("attempts") or []
@@ -809,6 +846,7 @@ def serialize_inspection(project: Project, plan: Plan, record: dict) -> dict:
 
 
 def compliance_summary(plan: Plan, today: date) -> dict:
+    """Permits (total, active), inspections (upcoming, passed, failed) and the pass rate."""
     permits = plan.of_type("permit")
     inspections = plan.of_type("inspection")
     decided = [r for r in inspections if r["status"] in ("passed", "failed", "partial")]
@@ -826,6 +864,7 @@ def compliance_summary(plan: Plan, today: date) -> dict:
 
 
 def sorted_inspections(plan: Plan) -> list[dict]:
+    """The inspections, scheduled ones first by date, then by id."""
     return sorted(plan.of_type("inspection"), key=lambda r: (
         r["data"].get("scheduled_date") is None, r["data"].get("scheduled_at") or r["data"].get("scheduled_date") or "",
         r["id"]))
@@ -834,6 +873,7 @@ def sorted_inspections(plan: Plan) -> list[dict]:
 # --- punch list ------------------------------------------------------------
 
 def next_punch_number(project: Project) -> int:
+    """The next punch item number in ``project`` (PL-001 is 1)."""
     return max((p.number for p in project.punch_items or []), default=0) + 1
 
 
@@ -850,10 +890,12 @@ def set_punch_status(item: PunchItem, status: str) -> None:
 
 
 def _punch_overdue(item: PunchItem, today: date) -> bool:
+    """Whether punch ``item`` is open and past its due date on ``today``."""
     return _is_late(as_date(item.due_date), item.status == "closed", today)
 
 
 def serialize_punch_item(item: PunchItem, today: date, plan: Optional[Plan] = None) -> dict:
+    """Punch ``item`` as the API returns it (``PL-001`` code, overdue flag, its phase's name when ``plan`` is given)."""
     return {
         "id": item.id,
         "project_id": item.project_id,
@@ -876,6 +918,7 @@ def serialize_punch_item(item: PunchItem, today: date, plan: Optional[Plan] = No
 
 
 def punch_summary(project: Project, today: date) -> dict:
+    """Punch items counted by status, the overdue and open high-priority ones, percent closed and open items by room."""
     items = project.punch_items or []
     open_items = [i for i in items if i.status != "closed"]
     by_room: dict[str, int] = {}
@@ -943,6 +986,7 @@ def sync_punch_item(pm: PMClient, project: Project, item: PunchItem) -> None:
 # --- resources -------------------------------------------------------------
 
 def serialize_crew(member) -> dict:
+    """A crew member (LaborResource) as the API returns it."""
     return {
         "id": member.id,
         "name": member.name,
@@ -958,6 +1002,7 @@ def serialize_crew(member) -> dict:
 
 
 def serialize_equipment(item) -> dict:
+    """A piece of equipment as the API returns it."""
     return {
         "id": item.id,
         "name": item.name,
@@ -1037,6 +1082,7 @@ def attention(plan: Plan, project: Project, today: date) -> list[dict]:
 
 
 def floor_plan_brief(db: Session, project: Project) -> Optional[dict]:
+    """The current floor plan in brief (name, version, rooms, footprint, image, last change) for the overview, or None."""
     plan = floor_plan_service.current_floor_plan(db, project.id)
     if plan is None:
         return None
@@ -1063,6 +1109,7 @@ def load_plan_or_empty(pm: PMClient, project: Project) -> Plan:
 
 
 def overview(db: Session, pm: PMClient, project: Project, today: date, plan: Optional[Plan] = None) -> dict:
+    """The overview page: schedule, budget, compliance and punch-list summaries, floor plan brief, clients and what needs attention."""
     plan = plan if plan is not None else load_plan_or_empty(pm, project)
     clients = db.query(Client).filter(Client.project_id == project.id).all()
     return {

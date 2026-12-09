@@ -43,4 +43,5 @@ class AIGeneration(Base):
     project = relationship("Project", back_populates="ai_generations")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<AIGeneration(id={self.id}, type='{self.generation_type}', status='{self.status}')>"

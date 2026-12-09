@@ -181,6 +181,7 @@ def _project_files(db: Session, project: Project) -> list[Path]:
     ``generated_images``) and its documents (in ``uploads``). An image another
     project also links is left alone."""
     def inside(path: Path, directory: str) -> bool:
+        """Whether ``path`` is inside ``directory``."""
         return path.resolve().is_relative_to(Path(directory).resolve())
 
     urls = {plan.image_url for plan in project.floor_plans} | {g.result_url for g in project.ai_generations}
@@ -379,6 +380,7 @@ class FloorPlanImageLink(BaseModel):
 
 
 def _get_project(db: Session, project_id: int) -> Project:
+    """Project ``project_id``; 404 when there is none."""
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -386,6 +388,7 @@ def _get_project(db: Session, project_id: int) -> Project:
 
 
 def _current_plan(db: Session, project_id: int) -> FloorPlan:
+    """The project's current floor plan; 404 when the project or its plan is missing."""
     _get_project(db, project_id)
     plan = floor_plan_service.current_floor_plan(db, project_id)
     if not plan:
@@ -394,6 +397,7 @@ def _current_plan(db: Session, project_id: int) -> FloorPlan:
 
 
 def _new_version_response(db: Session, plan: FloorPlan) -> dict:
+    """The answer to a floor-plan change: the plan and the geometry built from it."""
     return {
         "success": True,
         "floor_plan": floor_plan_service.serialize(plan),

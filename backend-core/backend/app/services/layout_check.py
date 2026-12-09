@@ -38,10 +38,12 @@ SUM_TOLERANCE = 0.05
 
 
 def _ft(metres: float) -> float:
+    """Metres in feet, to one place."""
     return round(metres / FT_TO_M, 1)
 
 
 def _num(value: Any) -> float | None:
+    """``value`` as a number, or None."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -50,6 +52,7 @@ def _num(value: Any) -> float | None:
 
 
 def _off(actual: float, wanted: float, tolerance: float) -> bool:
+    """Whether ``actual`` differs from ``wanted`` by more than ``tolerance`` of it (and at least 1 ft)."""
     return abs(actual - wanted) > max(1.0, tolerance * wanted)
 
 
@@ -58,6 +61,7 @@ def _split_sums(layout: dict) -> list[str]:
     problems: list[str] = []
 
     def leaves(node: Any) -> list[str]:
+        """The room names under layout ``node``."""
         if not isinstance(node, dict):
             return []
         if node.get("room"):
@@ -67,6 +71,7 @@ def _split_sums(layout: dict) -> list[str]:
         return [n for part in node.get("parts") or [] for n in leaves(part)]
 
     def walk(node: Any, length: float, width: float) -> None:
+        """Note every split under ``node`` (``length`` × ``width`` ft) whose parts' sizes don't add up."""
         if not isinstance(node, dict) or node.get("split") not in ("x", "z"):
             return
         parts = [p for p in node.get("parts") or [] if isinstance(p, dict)]
@@ -101,6 +106,7 @@ def _between_rooms(gap: dict, entries: list[dict], axis: str) -> bool:
     a0, a1 = ("z0", "z1") if axis == "x" else ("x0", "x1")
 
     def beside(edge: str, at: float) -> bool:
+        """Whether a room's ``edge`` lies at ``at`` alongside the gap."""
         return any(
             abs(e[edge] - at) < 0.01 and min(e[a1], gap[a1]) - max(e[a0], gap[a0]) > 0.01
             for e in entries

@@ -39,6 +39,7 @@ class Design(Base):
     elements = relationship("DesignElement", back_populates="design", cascade="all, delete-orphan")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Design(id={self.id}, name='{self.name}', type='{self.design_type}')>"
 
 
@@ -73,4 +74,5 @@ class DesignElement(Base):
     material = relationship("Material", back_populates="design_elements")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<DesignElement(id={self.id}, type='{self.element_type}', name='{self.name}')>"

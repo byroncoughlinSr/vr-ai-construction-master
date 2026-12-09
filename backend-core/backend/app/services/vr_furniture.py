@@ -179,6 +179,7 @@ WOODS = {
 
 
 def _lookup_keys() -> list[tuple[str, str]]:
+    """Every catalogue name and alias as ``(key, piece name)``, longest first, for matching words."""
     names = {name_key(name): name for name in PIECES if name != "custom"}
     names.update({name_key(alias): target for alias, target in _ALIASES.items()})
     return sorted(names.items(), key=lambda kv: -len(kv[0]))
@@ -233,6 +234,7 @@ def find_piece(text: Any, room: str = "") -> str | None:
 
 
 def _color_word(text: Any) -> str | None:
+    """The colour a named colour in ``text`` means (the longest name found), as hex, or None."""
     words = name_key(text)
     for name in sorted(NAMED_COLORS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(name_key(name))}\b", words):
@@ -241,6 +243,7 @@ def _color_word(text: Any) -> str | None:
 
 
 def _wood_word(text: Any) -> str | None:
+    """The finish a wood word in ``text`` means ("walnut", "oak"), as hex, or None."""
     words = name_key(text)
     for name in sorted(WOODS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(name)}\b", words):
@@ -257,6 +260,7 @@ _PLACES = _SIDES + ("center", "corner")
 
 
 def _num(value: Any, lo: float, hi: float) -> float | None:
+    """``value`` as a number clamped to ``lo``–``hi``, or None when it isn't one."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -267,6 +271,7 @@ def _num(value: Any, lo: float, hi: float) -> float | None:
 
 
 def _side(value: Any, options=_SIDES) -> str | None:
+    """The side ``value`` names (front, back, left, right, or one of ``options``), aliases read, or None."""
     text = name_key(value)
     for word in text.split():
         word = _SIDE_ALIASES.get(word, word)
@@ -403,6 +408,7 @@ def _flag(value: Any) -> bool | None:
 
 
 def _key(value: Any) -> str:
+    """``value`` as a lower-case key with spaces and dashes as underscores."""
     return re.sub(r"[\s-]+", "_", str(value or "").strip().lower())
 
 
@@ -512,6 +518,7 @@ def move_piece(spec: dict | None, ref: dict, target: str, x_ft: float, z_ft: flo
     rooms = spec["rooms"]
 
     def items_of(name: str) -> list[dict]:
+        """The list of pieces for room ``name`` (an automatic room's written out first)."""
         key = next((k for k in rooms if k.strip().lower() == name.strip().lower()), None)
         if key is not None:
             return rooms[key]
@@ -863,6 +870,11 @@ def auto_items(name: str, length_m: float, width_m: float) -> list[dict]:
 
 
 # --- Mesh building ------------------------------------------------------------------
+#
+# Every piece builder (BUILDERS) takes ``(m, W, D, H, c, o)``: it draws into mesh ``m`` a
+# piece ``W`` wide (x), ``D`` deep (z) and ``H`` tall in metres, base at y = 0, centred,
+# front toward +z, in colours ``c`` (``{"main", "wood", ...}``) with options ``o``
+# (``{"sink": True, ...}``), and returns nothing.
 
 def box(m: PlantMesh, color: str, x0: float, x1: float, y0: float, y1: float, z0: float, z1: float,
         bottom: bool = False):
@@ -901,6 +913,7 @@ def _legs(m: PlantMesh, color: str, W: float, D: float, top: float, inset: float
 
 def _sofa_body(m: PlantMesh, c: dict, x0: float, x1: float, zb: float, zf: float, H: float,
                arm_l: bool, arm_r: bool, cushions: int, back: bool = True):
+    """A sofa from ``x0`` to ``x1`` and ``zb`` (back) to ``zf`` (front): frame, ``cushions`` seat cushions, arms on the sides asked for and, when ``back``, a backrest."""
     seat, arm_h, back_t = 0.42, min(0.64, H * 0.75), 0.22
     frame, cushion, legs = _shade(c["main"], 0.82), c["main"], c["wood"]
     a = min(0.2, (x1 - x0) * 0.12)
@@ -922,18 +935,22 @@ def _sofa_body(m: PlantMesh, c: dict, x0: float, x1: float, zb: float, zf: float
 
 
 def _cushions(width: float) -> int:
+    """How many seat cushions a sofa ``width`` metres wide has (1–3)."""
     return 1 if width < 1.2 else 2 if width < 1.9 else 3
 
 
 def _sofa(m, W, D, H, c, o):
+    """A sofa with two arms."""
     _sofa_body(m, c, -W / 2, W / 2, -D / 2, D / 2, H, True, True, _cushions(W))
 
 
 def _armchair(m, W, D, H, c, o):
+    """An armchair: a one-cushion sofa."""
     _sofa_body(m, c, -W / 2, W / 2, -D / 2, D / 2, H, True, True, 1)
 
 
 def _sectional(m, W, D, H, c, o):
+    """An L-shaped sectional, its chaise running forward on the right."""
     main_d = min(1.0, D * 0.48)
     cw = min(1.0, W * 0.38)
     _sofa_body(m, c, -W / 2, W / 2 - cw, -D / 2, -D / 2 + main_d, H, True, False, _cushions(W - cw))
@@ -943,6 +960,7 @@ def _sectional(m, W, D, H, c, o):
 
 
 def _chair(m, W, D, H, c, o):
+    """A dining chair: four legs, a seat and a back."""
     wood, seat = c["wood"], 0.46
     t = 0.035
     _legs(m, wood, W, D, seat - 0.03, 0.02, t)
@@ -955,6 +973,7 @@ def _chair(m, W, D, H, c, o):
 
 
 def _office_chair(m, W, D, H, c, o):
+    """An office chair: five-star base, column, seat and back."""
     dark, main = "#2f3133", c["main"]
     for k in range(5):
         ang = 2 * math.pi * k / 5
@@ -967,6 +986,7 @@ def _office_chair(m, W, D, H, c, o):
 
 
 def _stool(m, W, D, H, c, o):
+    """A bar stool: four legs and a round seat."""
     wood, r = c["wood"], min(W, D) * 0.4
     for k in range(4):
         ang = math.pi / 4 + k * math.pi / 2
@@ -981,6 +1001,7 @@ def _stool(m, W, D, H, c, o):
 
 
 def _bench(m, W, D, H, c, o):
+    """A bench: a slab on two leg frames."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.05, H, -D / 2, D / 2)
     for sx in (-1, 1):
@@ -990,6 +1011,7 @@ def _bench(m, W, D, H, c, o):
 
 
 def _table(m, W, D, H, c, o):
+    """A rectangular table: top, apron and four legs."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.045, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.9), -W / 2 + 0.06, W / 2 - 0.06, H - 0.12, H - 0.045, -D / 2 + 0.06, D / 2 - 0.06)
@@ -997,6 +1019,7 @@ def _table(m, W, D, H, c, o):
 
 
 def _round_table(m, W, D, H, c, o):
+    """A round table on a pedestal."""
     wood, r = c["wood"], min(W, D) / 2
     disc(m, wood, 0, 0, H - 0.045, H, r, 20)
     tube(m, _shade(wood, 0.9), (0, 0.05, 0), (0, H - 0.045, 0), 0.07, 0.06, 10)
@@ -1004,6 +1027,7 @@ def _round_table(m, W, D, H, c, o):
 
 
 def _coffee_table(m, W, D, H, c, o):
+    """A coffee table with a lower shelf."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.04, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.92), -W / 2 + 0.06, W / 2 - 0.06, 0.1, 0.13, -D / 2 + 0.06, D / 2 - 0.06)
@@ -1011,6 +1035,7 @@ def _coffee_table(m, W, D, H, c, o):
 
 
 def _side_table(m, W, D, H, c, o):
+    """A side table with a lower shelf."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.035, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.92), -W / 2 + 0.04, W / 2 - 0.04, H * 0.35, H * 0.38, -D / 2 + 0.04, D / 2 - 0.04)
@@ -1018,6 +1043,7 @@ def _side_table(m, W, D, H, c, o):
 
 
 def _console(m, W, D, H, c, o):
+    """A console table: top, drawer band, low shelf and legs."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.035, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.9), -W / 2 + 0.03, W / 2 - 0.03, H - 0.16, H - 0.035, -D / 2 + 0.03, D / 2 - 0.03)
@@ -1047,10 +1073,12 @@ def _cabinet_body(m, W, D, H, color, drawers_rows: int, cols: int, foot: float =
 
 
 def _dresser(m, W, D, H, c, o):
+    """A dresser: three or five rows of drawers, one or two columns."""
     _cabinet_body(m, W, D, H, c["wood"], 3 if H < 1.0 else 5, 2 if W > 1.0 else 1)
 
 
 def _nightstand(m, W, D, H, c, o):
+    """A nightstand with two drawers and a lamp on it."""
     _cabinet_body(m, W, D, H * 0.85, c["wood"], 2, 1)
     # A lamp on it.
     disc(m, "#d8d2c4", 0, 0, H * 0.85, H * 0.85 + 0.02, 0.06, 10)
@@ -1059,10 +1087,12 @@ def _nightstand(m, W, D, H, c, o):
 
 
 def _wardrobe(m, W, D, H, c, o):
+    """A wardrobe with two doors."""
     _cabinet_body(m, W, D, H, c["wood"], 1, 2, foot=0.06, doors=True)
 
 
 def _cabinet(m, W, D, H, c, o):
+    """A low cabinet with a door every half metre."""
     _cabinet_body(m, W, D, H, c["wood"], 1, max(2, round(W / 0.5)), doors=True)
 
 
@@ -1070,6 +1100,7 @@ _BOOK_COLORS = ("#7a2e2e", "#2e4a7a", "#3f6b3a", "#c9a227", "#e8e2d0", "#4a3a5e"
 
 
 def _bookshelf(m, W, D, H, c, o):
+    """A bookshelf: sides, shelves and rows of books."""
     wood = c["wood"]
     t = 0.025
     box(m, wood, -W / 2, -W / 2 + t, 0, H, -D / 2, D / 2)
@@ -1096,6 +1127,7 @@ def _bookshelf(m, W, D, H, c, o):
 
 
 def _tv_stand(m, W, D, H, c, o):
+    """A TV stand with three doors and a television on it."""
     _cabinet_body(m, W, D, H, c["wood"], 1, 3, doors=True)
     sw = min(W * 0.85, 1.6)
     sh = sw * 9 / 16
@@ -1106,6 +1138,7 @@ def _tv_stand(m, W, D, H, c, o):
 
 
 def _piano(m, W, D, H, c, o):
+    """An upright piano: case, keyboard and keys."""
     body = c["main"]
     box(m, body, -W / 2, W / 2, 0.06, H, -D / 2, D / 2 - 0.25)
     box(m, body, -W / 2, -W / 2 + 0.06, 0, 0.75, -D / 2, D / 2)
@@ -1268,6 +1301,7 @@ def _counter(m, W, D, H, c, o):
 
 
 def _fridge_at(m, x0: float, x1: float, D: float, H: float):
+    """A refrigerator from ``x0`` to ``x1`` (``D`` deep, ``H`` tall): body, two doors and handles."""
     box(m, STEEL, x0, x1, 0, H, -D / 2, D / 2 - 0.03)
     box(m, _shade(STEEL, 1.05), x0 + 0.01, x1 - 0.01, H * 0.36, H - 0.01, D / 2 - 0.03, D / 2)
     box(m, _shade(STEEL, 1.05), x0 + 0.01, x1 - 0.01, 0.02, H * 0.36 - 0.012, D / 2 - 0.03, D / 2)
@@ -1277,6 +1311,7 @@ def _fridge_at(m, x0: float, x1: float, D: float, H: float):
 
 
 def _range_at(m, cx: float, D: float, H: float):
+    """A 30 inch range centred at ``cx``: body, cooktop, four burners, oven door and knobs."""
     box(m, STEEL, cx - 0.38, cx + 0.38, 0, H - 0.04, -D / 2, D / 2)
     box(m, "#1b1b1b", cx - 0.38, cx + 0.38, H - 0.04, H - 0.01, -D / 2, D / 2)
     for bx in (-0.18, 0.18):
@@ -1287,6 +1322,7 @@ def _range_at(m, cx: float, D: float, H: float):
 
 
 def _island(m, W, D, H, c, o):
+    """A kitchen island: cabinets, a countertop overhanging the seating side, and a sink when ``o`` asks."""
     cab, top = c["main"], c.get("top", "#e6e1d8")
     over = 0.28  # the stools tuck under the front
     box(m, "#3a3a3a", -W / 2 + 0.05, W / 2 - 0.05, 0, 0.1, -D / 2 + 0.07, D / 2 - over - 0.05)
@@ -1313,10 +1349,12 @@ def _island(m, W, D, H, c, o):
 
 
 def _fridge(m, W, D, H, c, o):
+    """A refrigerator."""
     _fridge_at(m, -W / 2, W / 2, D, H)
 
 
 def _stove(m, W, D, H, c, o):
+    """A range, or with ``o["corner"]`` a corner unit with the range across it."""
     if o.get("corner"):
         _corner_stove(m, W, H, o.get("cabinet") or WHITE, c.get("top", "#e6e1d8"), o)
     else:
@@ -1335,6 +1373,7 @@ def _corner_size(range_w: float = RANGE_W) -> float:
 def _ear_clip(poly: list[tuple[float, float]]) -> list[tuple[int, int, int]]:
     """Triangles of a simple counter-clockwise polygon."""
     def cross(o, a, b):
+        """The z of (``a`` − ``o``) × (``b`` − ``o``): positive when o, a, b turn left."""
         return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
     idx, tris = list(range(len(poly))), []
@@ -1393,6 +1432,7 @@ def _corner_stove(m, L, H, cab, top, o: dict | None = None):
     c = mid - sd / 2 * r2  # the range's centre
 
     def at(u, v):  # corner-relative to local
+        """The point ``u``, ``v`` from the corner, in the piece's centred frame."""
         return u - L / 2, v - L / 2
 
     back = mid - sd * r2
@@ -1435,6 +1475,7 @@ def corner_stove_spot(L: float, depth: float) -> tuple[float, float, tuple[float
 
 
 def _toilet(m, W, D, H, c, o):
+    """A toilet: tank, bowl and seat."""
     white = c["main"]
     box(m, white, -0.22, 0.22, 0.4, 0.78, -D / 2, -D / 2 + 0.2)
     box(m, _shade(white, 0.95), -0.23, 0.23, 0.78, 0.8, -D / 2 - 0.005, -D / 2 + 0.205)
@@ -1445,6 +1486,7 @@ def _toilet(m, W, D, H, c, o):
 
 
 def _vanity(m, W, D, H, c, o):
+    """A bathroom vanity: cabinet, top, one or two basins and a mirror."""
     cab = c.get("wood_cab", c["wood"])
     _cabinet_body(m, W, D, 0.82, cab, 1, max(1, round(W / 0.5)), doors=True)
     box(m, "#e8e4dc", -W / 2 - 0.01, W / 2 + 0.01, 0.82, 0.85, -D / 2, D / 2 + 0.01)
@@ -1461,6 +1503,7 @@ def _vanity(m, W, D, H, c, o):
 
 
 def _bathtub(m, W, D, H, c, o):
+    """A bathtub: base, four walls and the tap."""
     white, t = c["main"], 0.08
     box(m, white, -W / 2, W / 2, 0, 0.12, -D / 2, D / 2)
     box(m, white, -W / 2, W / 2, 0.12, H, -D / 2, -D / 2 + t)
@@ -1473,6 +1516,7 @@ def _bathtub(m, W, D, H, c, o):
 
 
 def _shower(m, W, D, H, c, o):
+    """A shower: tray, drain, glass panels and the head."""
     metal = c["main"]
     box(m, "#f4f4f2", -W / 2, W / 2, 0, 0.08, -D / 2, D / 2)
     box(m, "#c8cdd0", -0.05, 0.05, 0.08, 0.082, -0.05, 0.05)
@@ -1497,6 +1541,7 @@ def _dishwasher(m, W, D, H, c, o):
 
 
 def _washer(m, W, D, H, c, o):
+    """A front-loading washer (or dryer): body, control strip and door."""
     white = c["main"]
     box(m, white, -W / 2, W / 2, 0, H, -D / 2, D / 2)
     box(m, "#d9dcde", -W / 2, W / 2, H - 0.14, H, D / 2, D / 2 + 0.01)
@@ -1506,6 +1551,7 @@ def _washer(m, W, D, H, c, o):
 
 
 def _bed(m, W, D, H, c, o):
+    """A bed: frame, mattress, cover, pillows and headboard (a crib's rails with ``o["crib"]``)."""
     wood, bedding = c["wood"], c["main"]
     frame_top, mattress_top = 0.32, 0.58
     _legs(m, _shade(wood, 0.85), W, D, 0.12, 0.03, 0.06)
@@ -1534,10 +1580,12 @@ def _bed(m, W, D, H, c, o):
 
 
 def _crib(m, W, D, H, c, o):
+    """A crib: a small bed with rails."""
     _bed(m, W, D, min(H, 1.0), {**c, "main": "#f2e6d8"}, {"crib": True})
 
 
 def _rug(m, W, D, H, c, o):
+    """A rug with a darker border."""
     main = c["main"]
     border = 0.1
     box(m, main, -W / 2 + border, W / 2 - border, 0, 0.012, -D / 2 + border, D / 2 - border)
@@ -1549,12 +1597,14 @@ def _rug(m, W, D, H, c, o):
 
 
 def _lamp(m, W, D, H, c, o):
+    """A floor lamp: base, pole and shade."""
     disc(m, "#3b3b3b", 0, 0, 0, 0.03, min(W, D) * 0.3, 12)
     tube(m, "#5a5a5a", (0, 0.03, 0), (0, H - 0.3, 0), 0.012, 0.012, 6)
     tube(m, c["main"], (0, H - 0.38, 0), (0, H, 0), min(W, D) * 0.34, min(W, D) * 0.24, 14, cap=True)
 
 
 def _potted_plant(m, W, D, H, c, o):
+    """A potted plant: pot, soil and its leaves."""
     pot_h = min(0.45, H * 0.3)
     r = min(W, D) * 0.28
     tube(m, c["main"], (0, 0, 0), (0, pot_h, 0), r * 0.75, r, 12)
@@ -1567,6 +1617,7 @@ def _potted_plant(m, W, D, H, c, o):
 
 
 def _custom(m, W, D, H, c, o):
+    """A free-form piece: a plain block with a lid."""
     main = c["main"]
     box(m, _shade(main, 0.92), -W / 2, W / 2, 0, H - 0.03, -D / 2, D / 2)
     box(m, main, -W / 2 - 0.01, W / 2 + 0.01, H - 0.03, H, -D / 2 - 0.01, D / 2 + 0.01)
@@ -2678,6 +2729,7 @@ def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict
     run_built = any("corner" in it or "between" in it for it in expanded)
 
     def order(i: int) -> tuple:
+        """The sort key that places item ``i`` in turn: corner and between runs first, then the rest of a kitchen run, then the usual order."""
         item = expanded[i]
         builder = PIECES[item["type"]].builder
         stage = (0 if "corner" in item else 2 if "between" in item

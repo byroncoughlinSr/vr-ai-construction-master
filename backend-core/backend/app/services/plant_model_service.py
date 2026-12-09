@@ -69,14 +69,17 @@ class PlantModelError(Exception):
 # --- Files ----------------------------------------------------------------------
 
 def models_root() -> Path:
+    """The folder every model's files live under (PLANT_MODELS_DIR)."""
     return Path(settings.plant_models_dir)
 
 
 def model_folder(model_id: int) -> Path:
+    """Model ``model_id``'s own folder."""
     return models_root() / str(model_id)
 
 
 def file_url(relative: str | None) -> str | None:
+    """The URL a file ``relative`` to the models folder is served at, or None."""
     return f"{URL_PREFIX}/{relative}" if relative else None
 
 
@@ -158,14 +161,17 @@ class ReplicateProvider(Provider):
     POLL_SECONDS = 3.0
 
     def problem(self) -> str | None:
+        """Why Replicate can't make models (no API token), or None."""
         if not settings.replicate_api_token:
             return "set REPLICATE_API_TOKEN in the backend's .env to make 3D models on Replicate"
         return None
 
     def _headers(self) -> dict:
+        """The authorization header for Replicate's API."""
         return {"Authorization": f"Bearer {settings.replicate_api_token}"}
 
     def _input(self, image_url: str) -> dict:
+        """The prediction input for the configured model (TRELLIS or another image-to-3D model) from ``image_url``."""
         model = settings.replicate_3d_model.lower()
         if "trellis" in model:
             data: dict[str, Any] = {
@@ -181,6 +187,7 @@ class ReplicateProvider(Provider):
         return data
 
     async def _version(self, client) -> str:
+        """The version id of the configured model (looked up when the setting doesn't pin one)."""
         model = settings.replicate_3d_model
         if ":" in model:
             return model.split(":", 1)[1]
@@ -195,6 +202,7 @@ class ReplicateProvider(Provider):
         return version
 
     async def _upload(self, client, image: Path) -> str:
+        """Upload ``image`` to Replicate. Returns its URL there."""
         r = await client.post(
             f"{self.API}/files", headers=self._headers(),
             files={"content": (image.name, image.read_bytes(), "image/jpeg")},
@@ -207,6 +215,7 @@ class ReplicateProvider(Provider):
         return "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
 
     async def reconstruct(self, image: Path, workdir: Path) -> Path:
+        """Make a .glb from ``image`` on Replicate and download it into ``workdir``. Returns its path; raises PlantModelError."""
         import httpx
 
         if self.problem():
@@ -252,6 +261,7 @@ def _find_model_url(output: Any) -> str | None:
     found: list[str] = []
 
     def walk(value: Any):
+        """Collect every http URL in ``value`` (nested dicts and lists)."""
         if isinstance(value, str) and value.startswith("http"):
             found.append(value)
         elif isinstance(value, dict):
@@ -276,9 +286,11 @@ class TripoSRProvider(Provider):
     up_axis = "z"  # its meshes come out z-up (its demo app turns them for display)
 
     def _dir(self) -> Path | None:
+        """The local TripoSR clone (TRIPOSR_DIR), or None."""
         return Path(settings.triposr_dir).expanduser() if settings.triposr_dir else None
 
     def problem(self) -> str | None:
+        """Why TripoSR can't run (no clone, no run.py), or None."""
         folder = self._dir()
         if not folder:
             return "set TRIPOSR_DIR to a clone of github.com/VAST-AI-Research/TripoSR to make 3D models locally"
@@ -287,6 +299,7 @@ class TripoSRProvider(Provider):
         return None
 
     async def _run(self, image: Path, out: Path, bake: bool) -> tuple[int, str]:
+        """Run TripoSR on ``image`` into ``out`` (``bake``: with a baked texture). Returns its exit code and output."""
         cmd = [
             settings.triposr_python or sys.executable, "run.py", str(image.resolve()),
             "--output-dir", str(out.resolve()), "--mc-resolution", str(settings.triposr_mc_resolution),
@@ -305,6 +318,7 @@ class TripoSRProvider(Provider):
         return proc.returncode, output.decode(errors="replace")[-800:]
 
     async def reconstruct(self, image: Path, workdir: Path) -> Path:
+        """Make a .glb from ``image`` with TripoSR in ``workdir`` (falling back to vertex colours if baking fails). Returns its path."""
         if self.problem():
             raise PlantModelError(self.problem())
         out = workdir / "triposr"
@@ -346,10 +360,12 @@ PROVIDERS = {"replicate": ReplicateProvider, "triposr": TripoSRProvider}
 
 
 def get_provider() -> Provider:
+    """The provider PLANT_MODEL_PROVIDER names (``none`` when unknown)."""
     return PROVIDERS.get((settings.plant_model_provider or "none").strip().lower(), Provider)()
 
 
 def provider_status() -> dict:
+    """``{provider, provider_ready, provider_problem}`` for the dashboard."""
     provider = get_provider()
     problem = provider.problem()
     return {"provider": provider.name, "provider_ready": problem is None, "provider_problem": problem}
@@ -389,6 +405,7 @@ async def image_from_description(description: str, out: Path, kind: str = "plant
 # --- The library ------------------------------------------------------------------
 
 def serialize(model: PlantModel) -> dict:
+    """``model`` as the API returns it (URLs, status, turn, height, recolour state)."""
     return {
         "id": model.id,
         "kind": model.kind or "plant",
@@ -410,6 +427,7 @@ def serialize(model: PlantModel) -> dict:
 
 
 def list_models(db: Session, kind: str | None = None) -> list[PlantModel]:
+    """Every model, or only those of ``kind`` (plant | furniture), by name."""
     query = db.query(PlantModel)
     if kind:
         query = query.filter(PlantModel.kind == kind)
@@ -493,6 +511,7 @@ def create(
 
 
 def delete(db: Session, model: PlantModel) -> None:
+    """Delete ``model`` and its files (committed)."""
     folder = model_folder(model.id)
     db.delete(model)
     db.commit()
@@ -504,6 +523,7 @@ def delete(db: Session, model: PlantModel) -> None:
 # recolours stack and Reset undoes them all); a remake starts afresh.
 
 def _model_file(model: PlantModel) -> Path:
+    """The path of ``model``'s .glb; raises PlantModelError when it isn't ready or is missing."""
     if model.status != "ready" or not model.model_path:
         raise PlantModelError("its 3D model isn't ready yet")
     path = models_root() / model.model_path
@@ -556,6 +576,7 @@ def reset_colors(db: Session, model: PlantModel) -> None:
 
 
 def is_running(model_id: int) -> bool:
+    """Whether model ``model_id``'s job is running in this process."""
     return model_id in _active
 
 
@@ -566,6 +587,7 @@ def start(model_id: int) -> None:
 
 
 async def run_job(model_id: int) -> None:
+    """Make model ``model_id`` (one job at a time), marking it running meanwhile."""
     _active.add(model_id)
     try:
         async with _lock:
@@ -575,6 +597,7 @@ async def run_job(model_id: int) -> None:
 
 
 def _update(model_id: int, **fields) -> PlantModel | None:
+    """Set ``fields`` on model ``model_id`` in a session of its own. Returns it, or None when it was deleted."""
     with SessionLocal() as db:
         model = db.get(PlantModel, model_id)
         if model is None:
@@ -588,6 +611,7 @@ def _update(model_id: int, **fields) -> PlantModel | None:
 
 
 async def _make(model_id: int) -> None:
+    """Photo (or a drawing of the description) → .glb → normalized, saved on model ``model_id``; failures are recorded on it."""
     provider = get_provider()
     model = _update(model_id, status="generating", error=None, provider=provider.name)
     if model is None:

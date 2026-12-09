@@ -25,7 +25,9 @@ def start_image_generation(generate: Generate, label: str = "image") -> str:
     generation_id = str(uuid.uuid4())
 
     async def job():
+        """Run the generation, sending its progress, result or error to the WebSocket clients."""
         async def progress(data: Dict[str, Any]):
+            """Send progress ``data`` to the generation's clients."""
             await send_image_progress_update(generation_id, data)
 
         try:
