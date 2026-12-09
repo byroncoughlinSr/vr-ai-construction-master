@@ -85,6 +85,7 @@ const drafting = ref(false)
 const logging = ref(false)
 const error = ref<string | null>(null)
 
+/** Reset the form when the dialog opens. */
 const onShow = () => {
   purpose.value = props.initialPurpose ?? 'follow_up'
   notes.value = ''
@@ -92,6 +93,7 @@ const onShow = () => {
   error.value = null
 }
 
+/** Ask the AI for an email draft for the chosen purpose and notes. */
 const draft = async () => {
   if (!props.client) return
   drafting.value = true
@@ -114,11 +116,13 @@ const mailto = computed(() =>
     : undefined
 )
 
+/** Copy the draft (subject and body) to the clipboard. */
 const copy = async () => {
   await copyToClipboard(`Subject: ${subject.value}\n\n${body.value}`)
   $q.notify({ type: 'positive', message: 'Copied' })
 }
 
+/** Log the email as sent in the client's activity. */
 const logSent = async () => {
   if (!props.client) return
   logging.value = true

@@ -39,6 +39,7 @@ export const useBudgetStore = defineStore('budget', {
   },
 
   actions: {
+    /** Forget the loaded project's budget. */
     clear() {
       this.projectId = null
       this.summary = null
@@ -46,6 +47,7 @@ export const useBudgetStore = defineStore('budget', {
       this.changeOrders = []
     },
 
+    /** Load project `projectId`'s budget, expenses and change orders. */
     async load(projectId: number) {
       this.projectId = projectId
       this.loading = true
@@ -68,16 +70,19 @@ export const useBudgetStore = defineStore('budget', {
       }
     },
 
+    /** Load the same project again. */
     async reload() {
       if (this.projectId) await this.load(this.projectId)
     },
 
+    /** Record an expense. */
     async addExpense(fields: ExpenseFields) {
       if (!this.projectId) return
       await apiClient.post(`/projects/${this.projectId}/expenses`, fields)
       await this.reload()
     },
 
+    /** Delete expense `expenseId`. */
     async deleteExpense(expenseId: number) {
       if (!this.projectId) return
       await apiClient.delete(`/projects/${this.projectId}/expenses/${expenseId}`)
@@ -93,6 +98,7 @@ export const useBudgetStore = defineStore('budget', {
       return co
     },
 
+    /** Change change order `coId` (its status, to approve or reject it). */
     async updateChangeOrder(coId: number, fields: Partial<ChangeOrderFields>) {
       if (!this.projectId) return
       await apiClient.patch(`/projects/${this.projectId}/change-orders/${coId}`, fields)

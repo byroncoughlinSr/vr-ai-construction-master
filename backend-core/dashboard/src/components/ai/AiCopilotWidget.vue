@@ -134,6 +134,7 @@ const contextLabel = computed(() => {
   return parts.join(' · ')
 })
 
+/** Ask the copilot `text` about the selected project and client. */
 const send = (text = draft.value) => {
   if (!text.trim()) return
   draft.value = ''
@@ -148,6 +149,7 @@ watch(
   }
 )
 
+/** The icon for an action of `type`. */
 const actionIcon = (type: CopilotAction['type']) =>
   ({
     refine_floor_plan: 'architecture',
@@ -157,6 +159,7 @@ const actionIcon = (type: CopilotAction['type']) =>
     navigate: 'arrow_forward'
   })[type]
 
+/** Ask the user to confirm an action. Resolves to whether they did. */
 const confirm = (title: string, message: string) =>
   new Promise<boolean>(resolve => {
     $q.dialog({ title, message, cancel: { flat: true, noCaps: true }, ok: { unelevated: true, noCaps: true, label: 'Do it' }, persistent: true })
@@ -164,6 +167,7 @@ const confirm = (title: string, message: string) =>
       .onCancel(() => resolve(false))
   })
 
+/** Run copilot `action` from message `messageId` after the user confirms it. */
 const run = async (messageId: string, action: CopilotAction) => {
   const projectId = projects.currentProjectId
   if (action.type === 'navigate') {

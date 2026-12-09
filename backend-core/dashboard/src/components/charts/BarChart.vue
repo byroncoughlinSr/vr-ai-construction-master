@@ -41,6 +41,7 @@ let chart: Chart<'bar'> | null = null
 
 const mode = computed(() => ($q.dark.isActive ? 'dark' : 'light'))
 
+/** Draw (or redraw) the chart in the current theme's colours. */
 const build = () => {
   if (!canvas.value) return
   chart?.destroy()
@@ -57,6 +58,7 @@ const build = () => {
     border: { display: false },
     ticks: {
       color: ink.text,
+      /** An axis label, cut to 24 characters. */
       callback(this: { getLabelForValue: (v: number) => string }, v: string | number) {
         const label = this.getLabelForValue(Number(v))
         return label.length > 24 ? `${label.slice(0, 23)}…` : label

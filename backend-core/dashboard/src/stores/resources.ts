@@ -39,6 +39,7 @@ export const useResourcesStore = defineStore('resources', {
   },
 
   actions: {
+    /** Load the crew and equipment. */
     async load() {
       this.loading = true
       this.error = null
@@ -58,6 +59,7 @@ export const useResourcesStore = defineStore('resources', {
       }
     },
 
+    /** Create a crew member, or update `memberId`. */
     async saveCrew(fields: CrewFields, memberId?: number) {
       const saved = memberId
         ? await apiClient.patch<CrewMember>(`/resources/crew/${memberId}`, fields)
@@ -68,11 +70,13 @@ export const useResourcesStore = defineStore('resources', {
       return saved
     },
 
+    /** Delete crew member `memberId`. */
     async deleteCrew(memberId: number) {
       await apiClient.delete(`/resources/crew/${memberId}`)
       this.crew = this.crew.filter(m => m.id !== memberId)
     },
 
+    /** Create equipment, or update `itemId`. */
     async saveEquipment(fields: EquipmentFields, itemId?: number) {
       const saved = itemId
         ? await apiClient.patch<EquipmentItem>(`/resources/equipment/${itemId}`, fields)
@@ -83,6 +87,7 @@ export const useResourcesStore = defineStore('resources', {
       return saved
     },
 
+    /** Delete equipment `itemId`. */
     async deleteEquipment(itemId: number) {
       await apiClient.delete(`/resources/equipment/${itemId}`)
       this.equipment = this.equipment.filter(e => e.id !== itemId)

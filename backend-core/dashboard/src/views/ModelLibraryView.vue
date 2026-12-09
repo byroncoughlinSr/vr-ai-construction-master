@@ -54,7 +54,7 @@
     <div class="row q-col-gutter-md">
       <div v-for="m in models" :key="m.id" class="col-12 col-sm-6 col-md-4 col-lg-3">
         <q-card class="plant-card">
-          <q-img v-if="m.image_url" :src="fileSrc(m.image_url)" :ratio="1" fit="contain" class="bg-white" />
+          <q-img v-if="m.image_url" :src="fileUrl(m.image_url)" :ratio="1" fit="contain" class="bg-white" />
           <div v-else class="plant-placeholder flex flex-center bg-grey-2"><q-icon :name="text.icon" size="48px" color="grey-5" /></div>
           <q-card-section class="q-pb-xs">
             <div class="row items-center no-wrap">
@@ -75,7 +75,7 @@
           </q-card-section>
           <q-card-actions align="right">
             <q-btn
-              v-if="m.model_url" flat dense icon="download" label=".glb" :href="fileSrc(m.model_url)"
+              v-if="m.model_url" flat dense icon="download" label=".glb" :href="fileUrl(m.model_url)"
               target="_blank" download
             />
             <q-btn
@@ -154,6 +154,8 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import type { QForm } from 'quasar'
 import { apiClient } from 'src/services/api'
+import { errorMessage } from 'src/utils/errors'
+import { fileUrl } from 'src/utils/files'
 import RoomStyles from 'src/components/furniture/RoomStyles.vue'
 
 // A plant or piece of furniture in a library, as plant_model_service.serialize returns it.
@@ -229,29 +231,19 @@ const form = reactive({ name: '', height: null as number | null, photo: null as 
 const formRef = ref<QForm | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
 
+/** Whether model `m` is still being made. */
 const isWorking = (m: PlantModel) => m.status === 'pending' || m.status === 'generating'
 const canAdd = computed(() =>
   !!form.name.trim() && (!!form.photo || !!form.description.trim()) && !!status.value?.provider_ready
 )
 
-// Photos and models are served by the backend (/plant_models/...), not under /api/v1.
-const fileSrc = (path: string) => {
-  const base = String(apiClient.client.defaults?.baseURL ?? '')
-  return base.replace(/\/api\/v1\/?$/, '') + path
-}
-
-const errorMessage = (err: unknown, fallback: string) => {
-  const e = err as { response?: { data?: { detail?: unknown } }; message?: string }
-  const detail = e.response?.data?.detail
-  return typeof detail === 'string' ? detail : e.message || fallback
-}
-
-// Reload while a model is being made, so its status and picture appear.
+/** Reload in a while if a model is being made, so its status and picture appear. */
 const schedulePoll = () => {
   clearTimeout(timer)
   if (models.value.some(isWorking)) timer = setTimeout(load, POLL_MS)
 }
 
+/** Load the models and the provider's status. */
 async function load() {
   loading.value = true
   try {
@@ -266,6 +258,7 @@ async function load() {
   }
 }
 
+/** Add a model from the form (photo or description) and start making it. */
 async function addModel() {
   if (!canAdd.value) return
   adding.value = true
@@ -292,6 +285,7 @@ async function addModel() {
   }
 }
 
+/** Turn model `m` a further 90°. */
 async function turn(m: PlantModel) {
   error.value = ''
   try {
@@ -322,6 +316,7 @@ const recolor = reactive({
 })
 const toleranceLabel = computed(() => recolor.tolerance < 0.3 ? 'exact' : recolor.tolerance > 0.7 ? 'loose' : 'normal')
 
+/** Load the main colours of the model being recoloured. */
 async function loadColors() {
   if (!recolor.model) return
   recolor.loading = true
@@ -336,17 +331,20 @@ async function loadColors() {
   }
 }
 
+/** Open the recolour dialog on model `m`. */
 function openRecolor(m: PlantModel) {
   Object.assign(recolor, { open: true, model: m, colors: [], from: '', message: '', error: '' })
   loadColors()
 }
 
+/** Put the server's copy of a model (`data`) in the list. */
 function updateModel(data: PlantModel) {
   const i = models.value.findIndex(x => x.id === data.id)
   if (i >= 0) models.value[i] = { ...models.value[i], ...data }
   recolor.model = i >= 0 ? models.value[i] : data
 }
 
+/** Replace the picked colour with the chosen one. */
 async function applyRecolor() {
   if (!recolor.model) return
   recolor.busy = true
@@ -365,6 +363,7 @@ async function applyRecolor() {
   }
 }
 
+/** Put back the model's original colours. */
 async function resetColors() {
   if (!recolor.model) return
   recolor.busy = true
@@ -381,6 +380,7 @@ async function resetColors() {
   }
 }
 
+/** Make model `m` again. */
 async function retry(m: PlantModel) {
   error.value = ''
   try {
@@ -391,6 +391,7 @@ async function retry(m: PlantModel) {
   }
 }
 
+/** Delete model `m`. */
 async function remove(m: PlantModel) {
   error.value = ''
   try {

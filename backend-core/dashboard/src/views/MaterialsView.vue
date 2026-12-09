@@ -153,6 +153,7 @@ const rows = computed(() => {
   )
 })
 
+/** Quantity `v` with up to two decimals. */
 const formatQty = (v: number) => (Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 2 }))
 
 const columns = [
@@ -164,8 +165,10 @@ const columns = [
   { name: 'actions', label: '', field: 'id', align: 'right' as const }
 ]
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
 
+/** Set material `row`'s status. */
 const setStatus = async (row: BomItem, status: BomStatus) => {
   if (row.status === status) return
   try {
@@ -178,9 +181,11 @@ const setStatus = async (row: BomItem, status: BomStatus) => {
 const editOpen = ref(false)
 const editing = ref<BomItem | null>(null)
 const saving = ref(false)
+/** An empty material form. */
 const blank = () => ({ name: '', material_type: '', unit: 'each', quantity_needed: 0, quantity_available: 0, unit_cost: 0, supplier_name: '', status: 'available' as BomStatus })
 const form = reactive(blank())
 
+/** Open the material dialog on `row`, or empty for a new one. */
 const openEdit = (row: BomItem | null) => {
   editing.value = row
   Object.assign(form, row
@@ -189,6 +194,7 @@ const openEdit = (row: BomItem | null) => {
   editOpen.value = true
 }
 
+/** Create or update the material from the form. */
 const save = async () => {
   saving.value = true
   const fields = {
@@ -212,6 +218,7 @@ const save = async () => {
   }
 }
 
+/** Delete the material being edited after confirming. */
 const remove = () => {
   const row = editing.value
   if (!row) return
@@ -230,7 +237,9 @@ const remove = () => {
   })
 }
 
+/** Download the bill of materials as CSV. */
 const exportCsv = () => {
+  /** `v` as a quoted CSV cell. */
   const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
   const header = ['Material', 'Type', 'Quantity needed', 'On hand', 'Unit', 'Unit cost', 'Total', 'Supplier', 'Status']
   const lines = materials.items.map(m =>

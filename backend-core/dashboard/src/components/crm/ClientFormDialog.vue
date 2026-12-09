@@ -90,6 +90,7 @@ const saving = ref(false)
 const error = ref<string | null>(null)
 const stageOptions = PIPELINE_STAGES.map(s => ({ value: s.id, label: s.label }))
 
+/** An empty client form. */
 const blank = () => ({
   name: '', company: '', email: '', phone: '',
   stage: 'new_inquiry' as LeadStage, tier: 'standard' as ClientTier, source: '',
@@ -99,6 +100,7 @@ const blank = () => ({
 })
 const form = reactive(blank())
 
+/** Fill the form from the client being edited, or empty it for a new one. */
 const fill = () => {
   error.value = null
   const c = props.client
@@ -115,8 +117,10 @@ const fill = () => {
   })
 }
 
+/** `v` trimmed, or null when empty. */
 const text = (v: string) => v.trim() || null
 
+/** Create or update the client from the form. */
 const save = async () => {
   saving.value = true
   error.value = null

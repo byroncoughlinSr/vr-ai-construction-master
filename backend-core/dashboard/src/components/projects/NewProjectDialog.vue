@@ -115,7 +115,7 @@ const client = computed(() =>
   ui.newProjectClientId ? crm.clients.find(c => c.id === ui.newProjectClientId) ?? null : null
 )
 
-// Start from the client's brief when the project is for a CRM client.
+/** When the project is for a CRM client, start from the client's brief. */
 const onShow = () => {
   error.value = null
   const c = client.value
@@ -132,6 +132,7 @@ const onShow = () => {
   if (parts.length && !prompt.value) prompt.value = `A house for ${c.name}: ${parts.join(', ')}.`
 }
 
+/** Empty the form. */
 const reset = () => {
   prompt.value = ''
   name.value = ''
@@ -142,6 +143,7 @@ const reset = () => {
   ui.newProjectClientId = null
 }
 
+/** Create the project (AI plan or blank, linked to the client when there is one) and open it. */
 const submit = async () => {
   busy.value = true
   error.value = null

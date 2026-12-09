@@ -69,6 +69,7 @@ function mapProject(p: BackendProject): Project {
 // Which project was selected last, so a reload comes back to it (per browser).
 const SELECTED_KEY = 'dashboard.selectedProjectId'
 
+/** The project selected last time, or null. */
 function rememberedProjectId(): number | null {
   try {
     const value = Number(localStorage.getItem(SELECTED_KEY))
@@ -78,6 +79,7 @@ function rememberedProjectId(): number | null {
   }
 }
 
+/** Remember project `id` as the selected one (null forgets it). */
 function rememberProjectId(id: number | null): void {
   try {
     if (id) localStorage.setItem(SELECTED_KEY, String(id))
@@ -111,20 +113,17 @@ export const useProjectsStore = defineStore('projects', {
   }),
 
   getters: {
+    /** The selected project's id, or null. */
     currentProjectId: (state): number | null => state.currentProject?.id ?? null,
 
-    /** The selected project with the backend's own fields (dates, cost). */
-    currentRaw: (state): BackendProject | null =>
-      state.currentProject ? state.raw[state.currentProject.id] ?? null : null,
-
+    /** The project with `id`. */
     getProjectById: (state): ((id: number) => Project | undefined) => {
       return (id: number): Project | undefined => state.projects.find(project => project.id === id)
-    },
-
-    activeProjects: (state): Project[] => state.projects.filter(p => p.status !== 'completed')
+    }
   },
 
   actions: {
+    /** Keep backend project `p` and its mapped copy in the list. Returns the mapped project. */
     _store(p: BackendProject): Project {
       this.raw[p.id] = p
       const mapped = mapProject(p)
@@ -135,6 +134,7 @@ export const useProjectsStore = defineStore('projects', {
       return mapped
     },
 
+    /** Load every project, keeping the selection (else the one picked last, else the first). Returns them. */
     async fetchProjects(): Promise<Project[]> {
       this.loading = true
       this.error = null
@@ -143,7 +143,6 @@ export const useProjectsStore = defineStore('projects', {
         const list = response.projects ?? []
         this.raw = Object.fromEntries(list.map(p => [p.id, p]))
         this.projects = list.map(mapProject)
-        // Keep the selection if it still exists, else the one picked last, else the newest.
         const keep = this.currentProject && this.projects.find(p => p.id === this.currentProject?.id)
         const remembered = rememberedProjectId()
         this.currentProject =
@@ -159,12 +158,14 @@ export const useProjectsStore = defineStore('projects', {
       }
     },
 
+    /** Select project `projectId` (null: none) and remember it. */
     selectProject(projectId: number | null): void {
       this.currentProject = projectId ? this.projects.find(p => p.id === projectId) ?? null : null
       this.overview = null
       rememberProjectId(this.currentProject?.id ?? null)
     },
 
+    /** Load the overview of `forProject` (else the selected project). Returns it, or null. */
     async fetchOverview(forProject?: number | null): Promise<ProjectOverview | null> {
       const projectId = forProject ?? this.currentProjectId
       if (!projectId) return null
@@ -179,6 +180,7 @@ export const useProjectsStore = defineStore('projects', {
       }
     },
 
+    /** Create a project and select it. Returns it. */
     async createProject(fields: ProjectFields): Promise<Project> {
       const created = await apiClient.post<BackendProject>('/projects/', { status: 'planning', ...fields })
       const project = this._store(created)
@@ -200,6 +202,7 @@ export const useProjectsStore = defineStore('projects', {
       return project
     },
 
+    /** Update project `projectId`. Returns it. */
     async updateProject(projectId: number, fields: ProjectFields): Promise<Project> {
       const updated = await apiClient.put<BackendProject>(`/projects/${projectId}`, fields)
       return this._store(updated)

@@ -23,6 +23,7 @@ const colors: Record<string, Record<string, string>> = {
 
 export type StatusKind = keyof typeof colors
 
+/** The badge colour of `status` for a `kind` of item. */
 export function statusColor(kind: StatusKind, status: string | null | undefined): string {
   return colors[kind][status ?? ''] ?? 'blue-grey-5'
 }

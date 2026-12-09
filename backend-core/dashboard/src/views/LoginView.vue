@@ -70,6 +70,7 @@ const form = reactive({
   password: ''
 })
 
+/** Sign in and open the overview. */
 const onSubmit = async () => {
   loading.value = true
   error.value = null

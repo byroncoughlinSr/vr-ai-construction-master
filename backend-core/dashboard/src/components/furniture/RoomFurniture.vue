@@ -82,6 +82,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { apiClient } from 'src/services/api'
+import { errorMessage } from 'src/utils/errors'
 
 /**
  * A piece of a room's furniture (vr_furniture items); fields this editor doesn't show
@@ -119,6 +120,7 @@ const busy = ref(false)
 const error = ref('')
 const addFilter = ref('')
 
+/** `t` with a capital first letter. */
 const label = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 const room = computed(() => rooms.value.find(r => r.name === roomName.value) ?? null)
 const roomOptions = computed(() => rooms.value.map(r => ({
@@ -137,26 +139,25 @@ const ROOM_TYPE_OF: Record<string, string> = {
 const roomStyleOptions = computed(() => {
   const want = ROOM_TYPE_OF[room.value?.kind ?? ''] ?? ''
   const name = room.value?.name.toLowerCase() ?? ''
+  /** Whether a style of room type `t` suits the room. */
   const fits = (t: string) => t === want || (t === 'family' && name.includes('family'))
   return [...roomStyles.value].sort((a, b) => Number(fits(b.room_type)) - Number(fits(a.room_type)))
     .map(s => ({ label: `${s.name} (${s.room_type})`, value: s.name }))
 })
 const modelOptions = computed(() => models.value.filter(m => m.status === 'ready').map(m => ({ label: m.name, value: m.id })))
+/** The name of furniture model `id`, or '' for none. */
 const modelName = (id?: number | null) => (id == null ? '' : models.value.find(m => m.id === id)?.name ?? `Model ${id}`)
 
+/** A copy of room `r`'s items and style, to compare the draft with. */
 const snapshot = (r: RoomFurnitureRoom): Draft =>
   JSON.parse(JSON.stringify({ items: r.items, style: r.style }))
 const dirty = computed(() => !!room.value && !!draft.value &&
   JSON.stringify(draft.value) !== JSON.stringify(snapshot(room.value)))
 
+/** A piece count from the input, 1–12. */
 const clampCount = (v: string | number | null) => {
   const n = Math.round(Number(v))
   return Number.isFinite(n) ? Math.min(12, Math.max(1, n)) : 1
-}
-const errorMessage = (err: unknown, fallback: string) => {
-  const e = err as { response?: { data?: { detail?: unknown } }; message?: string }
-  const detail = e.response?.data?.detail
-  return typeof detail === 'string' ? detail : e.message || fallback
 }
 
 /** Start editing the chosen room from what is saved. */

@@ -271,8 +271,10 @@ const followUpDue = computed(() => {
 const linkedIds = computed(() => new Set(crm.clients.map(c => c.project_id).filter(Boolean)))
 const linkableProjects = computed(() => projects.projects.filter(p => !linkedIds.value.has(p.id)))
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
 
+/** Move the client to pipeline stage `value`. */
 const moveStage = async (value: LeadStage) => {
   if (!props.client || value === props.client.stage) return
   try {
@@ -283,6 +285,7 @@ const moveStage = async (value: LeadStage) => {
   }
 }
 
+/** Log the activity typed in the form. */
 const logActivity = async () => {
   if (!props.client || !log.summary.trim()) return
   logging.value = true
@@ -303,6 +306,7 @@ const logActivity = async () => {
   }
 }
 
+/** Delete activity `activityId`. */
 const removeActivity = async (activityId: number) => {
   if (!props.client) return
   try {
@@ -312,6 +316,7 @@ const removeActivity = async (activityId: number) => {
   }
 }
 
+/** Ask the AI for insights on the client. */
 const analyze = async () => {
   if (!props.client) return
   analyzing.value = true
@@ -324,6 +329,7 @@ const analyze = async () => {
   }
 }
 
+/** Link the client to project `projectId`. */
 const link = async (projectId: number) => {
   if (!props.client) return
   try {
@@ -334,6 +340,7 @@ const link = async (projectId: number) => {
   }
 }
 
+/** Select the client's project and close the drawer. */
 const openProject = () => {
   if (!props.client?.project_id) return
   projects.selectProject(props.client.project_id)
@@ -341,6 +348,7 @@ const openProject = () => {
   router.push('/')
 }
 
+/** Delete the client after confirming. */
 const remove = () => {
   const client = props.client
   if (!client) return
@@ -360,6 +368,7 @@ const remove = () => {
   })
 }
 
+/** Ask the copilot what to do next with the client. */
 const askCopilot = () => {
   if (!props.client) return
   copilot.setOpen(true)

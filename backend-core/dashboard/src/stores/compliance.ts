@@ -43,6 +43,7 @@ export const useComplianceStore = defineStore('compliance', {
   }),
 
   actions: {
+    /** Forget the loaded project's permits and inspections. */
     clear() {
       this.projectId = null
       this.summary = null
@@ -50,6 +51,7 @@ export const useComplianceStore = defineStore('compliance', {
       this.inspections = []
     },
 
+    /** Load project `projectId`'s compliance summary, permits and inspections. */
     async load(projectId: number) {
       this.projectId = projectId
       this.loading = true
@@ -70,10 +72,12 @@ export const useComplianceStore = defineStore('compliance', {
       }
     },
 
+    /** Load the same project again. */
     async reload() {
       if (this.projectId) await this.load(this.projectId)
     },
 
+    /** Create a permit, or update `permitId`. */
     async savePermit(fields: PermitFields, permitId?: number) {
       if (!this.projectId) return
       if (permitId) await apiClient.patch(`/projects/${this.projectId}/permits/${permitId}`, fields)
@@ -81,6 +85,7 @@ export const useComplianceStore = defineStore('compliance', {
       await this.reload()
     },
 
+    /** Delete permit `permitId`. */
     async deletePermit(permitId: number) {
       if (!this.projectId) return
       await apiClient.delete(`/projects/${this.projectId}/permits/${permitId}`)
@@ -98,6 +103,7 @@ export const useComplianceStore = defineStore('compliance', {
       return result
     },
 
+    /** Delete inspection `inspectionId`. */
     async deleteInspection(inspectionId: number) {
       if (!this.projectId) return
       await apiClient.delete(`/projects/${this.projectId}/inspections/${inspectionId}`)

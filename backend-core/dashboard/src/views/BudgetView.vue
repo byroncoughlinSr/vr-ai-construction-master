@@ -261,6 +261,7 @@ const categoryRows = computed(() =>
 
 const materialsSpent = computed(() => sum.value?.by_category.find(c => c.category === 'materials')?.actual ?? 0)
 
+/** `v` in dollars. */
 const money = (v: number) => formatCurrency(v)
 const phaseColumns = [
   { name: 'name', label: 'Phase', field: 'name', align: 'left' as const },
@@ -287,16 +288,20 @@ const coColumns = [
   { name: 'actions', label: '', field: 'id', align: 'right' as const }
 ]
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
+/** Reload the overview after a change. */
 const afterChange = () => projects.fetchOverview()
 
 // --- expenses
 const expense = reactive<ExpenseFields>({ vendor: '', amount: 0, category: 'materials', status: 'paid' })
 const expenseOpen = ref(false)
+/** Empty the expense form (today, the current phase). */
 const resetExpense = () => Object.assign(expense, {
   vendor: '', amount: 0, category: 'materials', status: 'paid', description: '', invoice_number: '',
   incurred_on: todayIso(), phase_id: schedule.schedule?.current_phase?.id ?? null
 })
+/** Record the expense in the form. */
 const saveExpense = async () => {
   saving.value = true
   try {
@@ -310,6 +315,7 @@ const saveExpense = async () => {
     saving.value = false
   }
 }
+/** Delete expense `row` after confirming. */
 const removeExpense = (row: Expense) => {
   $q.dialog({
     title: 'Delete expense?',
@@ -323,6 +329,7 @@ const removeExpense = (row: Expense) => {
 const coOpen = ref(false)
 const coEditing = ref<ChangeOrder | null>(null)
 const co = reactive<ChangeOrderFields>({ title: '', description: '', cost_impact: 0, schedule_impact_days: 0, requested_by: '' })
+/** Open the change-order dialog on `row`, or empty for a new one. */
 const openChangeOrder = (row: ChangeOrder | null) => {
   coEditing.value = row
   Object.assign(co, row
@@ -330,6 +337,7 @@ const openChangeOrder = (row: ChangeOrder | null) => {
     : { title: '', description: '', cost_impact: 0, schedule_impact_days: 0, requested_by: '' })
   coOpen.value = true
 }
+/** Create or update the change order from the form. */
 const saveChangeOrder = async () => {
   saving.value = true
   const fields = { ...co, title: co.title.trim(), description: co.description?.trim() || null, requested_by: co.requested_by?.trim() || null }
@@ -345,6 +353,7 @@ const saveChangeOrder = async () => {
     saving.value = false
   }
 }
+/** Approve or reject change order `row`. */
 const decide = async (row: ChangeOrder, status: ChangeOrderStatus) => {
   try {
     await budget.updateChangeOrder(row.id, { status })

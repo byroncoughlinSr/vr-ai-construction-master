@@ -195,6 +195,7 @@ const statusFilterOptions = [
 ]
 const tradeOptions = computed(() => punch.trades.map(t => ({ value: t, label: titleCase(t) })))
 const roomChoices = computed(() => [...punch.roomOptions, ...(punch.roomOptions.includes('Exterior') ? [] : ['Exterior'])])
+/** The label of punch status `s`. */
 const statusLabel = (s: PunchStatus) => PUNCH_STATUS_OPTIONS.find(o => o.value === s)?.label ?? s
 const statusIcon: Record<PunchStatus, string> = {
   open: 'radio_button_unchecked', in_progress: 'build_circle', ready: 'fact_check', closed: 'check_circle'
@@ -213,20 +214,25 @@ const actionsFor = (i: PunchItem): Array<{ status: PunchStatus; label: string; c
   }
 }
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
+/** Reload the overview after a change. */
 const afterChange = () => projects.fetchOverview()
 
+/** Move punch item `i` to `status`. */
 const move = (i: PunchItem, status: PunchStatus) =>
   punch.setStatus(i.id, status).then(afterChange).catch(err => fail(err, 'Could not update the item'))
 
 const itemOpen = ref(false)
 const editing = ref<PunchItem | null>(null)
+/** An empty punch item form (in the room being filtered on). */
 const blank = () => ({
   title: '', room: (punch.filterRoom && punch.filterRoom !== 'Unassigned' ? punch.filterRoom : '') as string | null,
   trade: 'general', priority: 'medium' as TaskPriority, status: 'open' as PunchStatus,
   assignee: '', due_date: '', description: ''
 })
 const form = reactive(blank())
+/** Open the punch item dialog on `i`, or empty for a new one. */
 const openItem = (i: PunchItem | null) => {
   editing.value = i
   Object.assign(form, i
@@ -237,8 +243,10 @@ const openItem = (i: PunchItem | null) => {
     : blank())
   itemOpen.value = true
 }
+/** Create or update the punch item from the form. */
 const saveItem = async () => {
   saving.value = true
+  /** `v` trimmed, or null when empty. */
   const text = (v: string | null) => v?.trim() || null
   const fields: PunchItemFields = {
     title: form.title.trim(), room: text(form.room), trade: form.trade, priority: form.priority, status: form.status,
@@ -254,6 +262,7 @@ const saveItem = async () => {
     saving.value = false
   }
 }
+/** Delete the punch item being edited after confirming. */
 const removeItem = () => {
   const i = editing.value
   if (!i) return

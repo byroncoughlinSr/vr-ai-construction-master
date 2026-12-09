@@ -122,6 +122,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { apiClient } from 'src/services/api'
+import { errorMessage } from 'src/utils/errors'
 import RoomVignette from './RoomVignette.vue'
 import StyleItems from './StyleItems.vue'
 import type { StyleItem } from './StyleItems.vue'
@@ -195,8 +196,10 @@ const editor = reactive({
   open: false, id: 0, name: '', roomType: 'kitchen' as RoomType, style: {} as RoomStyleFields, busy: false, error: ''
 })
 
+/** The label for room type `t`. */
 const labelOf = (t: string) => TYPE_LABELS[t] || t.charAt(0).toUpperCase() + t.slice(1)
 const shown = computed(() => styles.value.filter(s => s.room_type === room.value))
+/** How many styles there are for room type `t`. */
 const countOf = (t: string) => styles.value.filter(s => s.room_type === t).length
 
 /** The editor's fields in [group], those that depend on another left out while it is unset. */
@@ -210,6 +213,7 @@ const itemChoices = computed(() => {
   return [...all, ...have.filter(t => !all.includes(t))]
 })
 
+/** The name of furniture model `id`. */
 const modelName = (id: number) => props.models.find(m => m.id === id)?.name
 
 /** The colour fields [s] sets, for its swatches. */
@@ -232,12 +236,6 @@ const summary = (s: RoomStyle) => {
   ].filter(Boolean).join(' · ') || 'Colours only'
 }
 
-/** The server's message in [err], else [fallback]. */
-const errorMessage = (err: unknown, fallback: string) => {
-  const e = err as { response?: { data?: { detail?: unknown } }; message?: string }
-  const detail = e.response?.data?.detail
-  return typeof detail === 'string' ? detail : e.message || fallback
-}
 
 /** Load the styles and the field registry they are edited with. */
 async function load() {

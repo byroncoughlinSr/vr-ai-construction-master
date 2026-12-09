@@ -219,12 +219,14 @@ const equipmentColumns = [
   { name: 'actions', label: '', field: 'id', align: 'right' as const }
 ]
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
 
+/** Put crew member `m` on project `projectId` (null: off every project). */
 const assignCrew = (m: CrewMember, projectId: number | null) =>
   resources.saveCrew({ project_id: projectId }, m.id).catch(err => fail(err, 'Could not assign'))
 
-// Equipment in use on a project is "in use"; released, it's available again.
+/** Put equipment `e` on project `projectId`, "in use" there; released (null) it is available again. */
 const assignEquipment = (e: EquipmentItem, projectId: number | null) =>
   resources.saveEquipment({ project_id: projectId, status: projectId ? 'in_use' : 'available' }, e.id).catch(err => fail(err, 'Could not assign'))
 
@@ -232,6 +234,7 @@ const assignEquipment = (e: EquipmentItem, projectId: number | null) =>
 const crewOpen = ref(false)
 const crewEditing = ref<CrewMember | null>(null)
 const crew = reactive({ name: '', role: '', phone: '', email: '', hourly_rate: 0, is_available: true, project_id: null as number | null })
+/** Open the crew dialog on `m`, or empty for a new member. */
 const openCrew = (m: CrewMember | null) => {
   crewEditing.value = m
   Object.assign(crew, m
@@ -239,6 +242,7 @@ const openCrew = (m: CrewMember | null) => {
     : { name: '', role: '', phone: '', email: '', hourly_rate: 0, is_available: true, project_id: scope.value === 'project' ? project.value?.id ?? null : null })
   crewOpen.value = true
 }
+/** Create or update the crew member from the form. */
 const saveCrew = async () => {
   saving.value = true
   const fields: CrewFields = { ...crew, name: crew.name.trim(), role: crew.role.trim(), phone: crew.phone.trim() || null, email: crew.email.trim() || null, hourly_rate: crew.hourly_rate || 0 }
@@ -251,6 +255,7 @@ const saveCrew = async () => {
     saving.value = false
   }
 }
+/** Delete the crew member being edited after confirming. */
 const removeCrew = () => {
   const m = crewEditing.value
   if (!m) return
@@ -261,11 +266,13 @@ const removeCrew = () => {
 // --- equipment dialog
 const equipmentOpen = ref(false)
 const equipmentEditing = ref<EquipmentItem | null>(null)
+/** An empty equipment form. */
 const blankEquipment = () => ({
   name: '', equipment_type: '', model: '', serial_number: '', owned: true, rental_company: '', daily_rate: 0,
   status: 'available', next_maintenance_date: '', location: '', project_id: null as number | null
 })
 const equipment = reactive(blankEquipment())
+/** Open the equipment dialog on `e`, or empty for new equipment. */
 const openEquipment = (e: EquipmentItem | null) => {
   equipmentEditing.value = e
   Object.assign(equipment, e
@@ -277,8 +284,10 @@ const openEquipment = (e: EquipmentItem | null) => {
     : blankEquipment())
   equipmentOpen.value = true
 }
+/** Create or update the equipment from the form. */
 const saveEquipment = async () => {
   saving.value = true
+  /** `v` trimmed, or null when empty. */
   const text = (v: string) => v.trim() || null
   const fields: EquipmentFields = {
     name: equipment.name.trim(), equipment_type: equipment.equipment_type.trim(), model: text(equipment.model),
@@ -295,6 +304,7 @@ const saveEquipment = async () => {
     saving.value = false
   }
 }
+/** Delete the equipment being edited after confirming. */
 const removeEquipment = () => {
   const e = equipmentEditing.value
   if (!e) return
