@@ -421,11 +421,13 @@ class ImmersiveActivity : AppSystemActivity() {
             .build()
 
         generationWebSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            /** The generation's progress socket is open. */
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "📡 Connected to generation WebSocket: $generationId")
                 runOnUiThread { armGenerationWatchdog() }
             }
 
+            /** A progress, completed or error message for the image being generated. */
             override fun onMessage(webSocket: WebSocket, text: String) {
                 // Any traffic proves the backend is alive — push the deadline out.
                 runOnUiThread { armGenerationWatchdog() }
@@ -487,6 +489,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 }
             }
 
+            /** The socket failed: the stall watchdog decides whether the generation is lost. */
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.e(TAG, "❌ Generation WebSocket failure", t)
                 runOnUiThread {
@@ -494,6 +497,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 }
             }
 
+            /** The socket closed. */
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "🔌 Generation WebSocket closed: $reason")
             }
@@ -645,6 +649,7 @@ class ImmersiveActivity : AppSystemActivity() {
         Log.i(TAG, "👁️ Panel shown")
     }
 
+    /** A (spoken or pinched) confirm on the confirm panel: go on with the prompt being confirmed. */
     internal fun onConfirmTranscription() {
         when (voiceState) {
             VoiceState.CONFIRMING_TEXT1 -> onConfirmPrompt1()
@@ -974,6 +979,7 @@ class ImmersiveActivity : AppSystemActivity() {
         wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
+    /** Retry on the confirm panel: record the same prompt again (a change goes back to where it started). */
     internal fun onRetryTranscription() {
         Log.i(TAG, "🔄 User retried — ready to record again")
         if (voiceState == VoiceState.CONFIRMING_REFINE) {
@@ -1464,6 +1470,7 @@ class ImmersiveActivity : AppSystemActivity() {
         wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
+    /** Accept on the review panel: the picture becomes the grabbable walking panel. */
     internal fun onAcceptImage() {
         Log.i(TAG, "✅ Image accepted — walking the floor plan")
         destroyReviewImagePanel()
@@ -1500,6 +1507,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** Edit Prompt on the review panel: delete the picture and record prompt 2 again. */
     internal fun onEditPrompt() {
         Log.i(TAG, "✏️ Edit Prompt — deleting previous image and re-recording prompt 2")
         discardGeneratedImage()
@@ -1507,6 +1515,7 @@ class ImmersiveActivity : AppSystemActivity() {
         voiceState = VoiceState.READY_FOR_PROMPT2
     }
 
+    /** Start Over on the review panel: delete the picture and clear the house. */
     internal fun onStartOver() {
         Log.i(TAG, "🔄 Start Over — deleting image, clearing house, returning to idle")
         discardGeneratedImage()
@@ -1644,11 +1653,13 @@ class ImmersiveActivity : AppSystemActivity() {
         return header + pcmAudioData
     }
 
+    /** The Spatial SDK features this activity runs: VR and cast input forwarding. */
     @Suppress("unused")
     override fun registerFeatures(): List<SpatialFeature> {
         return listOf(VRFeature(this), CastInputForwardFeature(this))
     }
 
+    /** Set up the asset loader, microphone permission, recorder, input and thumb-gesture systems, and the house builder (furniture moves are saved, then redrawn). */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (isInitialized) return
@@ -1704,6 +1715,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** Stop recording and the generation socket, and destroy the panels, labels and house. */
     override fun onDestroy() {
         if (isRecording) voiceController?.cancel()
         cancelGenerationWatchdog()
@@ -1725,6 +1737,7 @@ class ImmersiveActivity : AppSystemActivity() {
         super.onDestroy()
     }
 
+    /** Light the scene, add the skybox and ground, and open the prompt and dashboard panels. */
     override fun onSceneReady() {
         super.onSceneReady()
         scene.setLightingEnvironment(
@@ -1912,6 +1925,7 @@ class ImmersiveActivity : AppSystemActivity() {
             return ((to.x - from.x) * look.x + (to.z - from.z) * look.z) / len
         }
 
+        /** Each frame: read the controllers or hands and drive voice, locomotion, teleport, furniture and x-ray. */
         override fun execute() {
             alignFacing()
             if (teleportCheckFrames > 0 && --teleportCheckFrames == 0) {
@@ -2262,18 +2276,23 @@ class ImmersiveActivity : AppSystemActivity() {
     }
 
     inner class ConfirmationInterface {
+        /** The confirm panel's Confirm button. */
         @JavascriptInterface
         fun confirm() = runOnUiThread { onConfirmTranscription() }
 
+        /** The confirm panel's Retry button. */
         @JavascriptInterface
         fun retry() = runOnUiThread { onRetryTranscription() }
 
+        /** The review panel's Accept button. */
         @JavascriptInterface
         fun acceptImage() = runOnUiThread { onAcceptImage() }
 
+        /** The review panel's Edit Prompt button. */
         @JavascriptInterface
         fun editPrompt() = runOnUiThread { onEditPrompt() }
 
+        /** The review panel's Start Over button. */
         @JavascriptInterface
         fun startOver() = runOnUiThread { onStartOver() }
     }
@@ -2293,6 +2312,7 @@ class ImmersiveActivity : AppSystemActivity() {
                 if (it > 0) it else 2048
             }
 
+        /** Start recording 16 kHz mono audio (asks for the microphone first when needed). */
         @SuppressLint("MissingPermission")
         fun startRecording() {
             if (isRecording) return
@@ -2402,6 +2422,7 @@ class ImmersiveActivity : AppSystemActivity() {
         }
     }
 
+    /** The panels: the dashboard and prompt WebViews, the review and walking images, the house sign and room labels. */
     override fun registerPanels(): List<PanelRegistration> {
         return listOf(
             PanelRegistration(R.layout.web_panel) {
@@ -2417,6 +2438,7 @@ class ImmersiveActivity : AppSystemActivity() {
                     
                     // Add JavaScript interface for dashboard to trigger VR loading
                     wv.addJavascriptInterface(object {
+                        /** Load project `projectId`'s house (the dashboard's Load to VR). */
                         @JavascriptInterface
                         fun loadProject(projectId: Int) {
                             Log.i(TAG, "📲 Dashboard requested loadProject($projectId)")

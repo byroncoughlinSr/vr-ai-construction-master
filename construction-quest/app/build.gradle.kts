@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
-    alias(libs.plugins.jetbrains.kotlin.plugin.compose)
 }
 
 android {
@@ -44,8 +43,6 @@ android {
     }
 
     buildFeatures {
-        viewBinding = true
-        compose = true
         buildConfig = true
     }
 }
@@ -62,27 +59,15 @@ dependencies {
     implementation(libs.meta.spatial.sdk.castinputforward)
     implementation(libs.meta.spatial.sdk.ovrmetrics)
     implementation(libs.meta.spatial.sdk.physics)
-    implementation(libs.meta.spatial.sdk.compose)
 
-    // Kotlin / AndroidX
+    // AndroidX
     implementation(libs.androidx.core.ktx)
     implementation("androidx.appcompat:appcompat:1.6.1")
-
-    // Compose
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.material3)
 
     // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-    implementation(libs.androidx.scenecore)
 
     // Unit tests (app/src/test)
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }
