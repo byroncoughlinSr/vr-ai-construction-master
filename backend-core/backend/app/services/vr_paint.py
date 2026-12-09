@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from .vr_exterior import NAMED_COLORS, color_hex
+from .style_names import find_style
 from .vr_plants import PlantMesh
 
 SIDES = ("front", "back", "left", "right")
@@ -121,17 +122,24 @@ def apply_paint(rooms: list, change: Any) -> tuple[list, list[str]]:
 
 
 def with_style_paint(rooms: list, furniture: Any, room_styles: list[dict] | None) -> list:
-    """``rooms`` with the paint of the saved room style each one is drawn in
-    (``furniture["styles"]``, room_style_service): a room's own paint wins, field by
-    field, and the style fills the rest."""
+    """Rooms with the paint of the saved style each one is drawn in.
+
+    Args:
+        rooms: The plan's rooms.
+        furniture: The plan's furniture, whose ``styles`` names each room's style.
+        room_styles: ``room_style_service.ready_styles``.
+
+    Returns:
+        Copies of ``rooms`` in which the style fills each paint field the room has none
+        of its own for.
+    """
     styles_of = (furniture or {}).get("styles") if isinstance(furniture, dict) else None
     if not styles_of or not room_styles:
         return list(rooms or [])
-    wanted = {" ".join(str(k).lower().split()): " ".join(str(v).lower().split()) for k, v in styles_of.items()}
-    by_name = {" ".join(str(s["name"]).lower().split()): s for s in room_styles}
+    wanted = {" ".join(str(k).lower().split()): v for k, v in styles_of.items()}
     out = []
     for room in rooms or []:
-        style = by_name.get(wanted.get(" ".join(str(room.get("name", "")).lower().split()), "")) \
+        style = find_style(room_styles, wanted.get(" ".join(str(room.get("name", "")).lower().split()), "")) \
             if isinstance(room, dict) else None
         if not style:
             out.append(room)

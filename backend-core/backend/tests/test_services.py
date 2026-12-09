@@ -32,7 +32,6 @@ class TestAIImageService:
     @patch('app.services.ai_image_service.Compel')
     async def test_initialize_model_cuda(self, mock_compel, mock_sd_from_pretrained, mock_cuda, service, mock_pipe_obj):
         """Test initialization logic with CUDA."""
-        # Fix: Overwrite the device set during __init__ to simulate CUDA environment
         service.device = "cuda" 
         mock_sd_from_pretrained.return_value = mock_pipe_obj
         
@@ -40,9 +39,8 @@ class TestAIImageService:
         
         assert service.pipe is not None
         mock_pipe_obj.to.assert_called_with("cuda")
-        # Long prompts must not be cut at 77 tokens, and counting uses the pipe's tokenizer.
         assert mock_compel.call_args.kwargs["truncate_long_prompts"] is False
-        assert service.tokenizer is mock_pipe_obj.tokenizer
+        assert mock_compel.call_args.kwargs["tokenizer"] is mock_pipe_obj.tokenizer
 
     @patch('app.services.ai_image_service.settings')
     @patch('app.services.ai_image_service.torch.no_grad')
@@ -51,8 +49,6 @@ class TestAIImageService:
         service.pipe = MagicMock()
         mock_img = Image.new('RGB', (10, 10), color='red')
         service.pipe.return_value = MagicMock(images=[mock_img])
-        service.tokenizer = MagicMock()
-        service.tokenizer.encode.return_value = [1, 2, 3] # Short prompt
         
         mock_settings.generated_images_dir = "/tmp/test_images"
 
@@ -71,7 +67,6 @@ class TestAIImageService:
 
     async def test_generate_image_failure(self, service):
         """Test the error handling when generation crashes."""
-        service.tokenizer = MagicMock()
         # Force the model initialization to fail
         with patch.object(service, 'initialize_model', side_effect=Exception("Generation failed")):
             result = await service.generate_image(prompt="test")
@@ -87,8 +82,6 @@ class TestAIImageService:
         test_color = (0, 255, 0) # Pure Green
         mock_img = Image.new('RGB', (10, 10), color=test_color)
         service.pipe.return_value = MagicMock(images=[mock_img])
-        service.tokenizer = MagicMock()
-        service.tokenizer.encode.return_value = [1, 2, 3]
 
         with patch('app.services.ai_image_service.settings') as mock_settings, \
              patch('pathlib.Path.mkdir'), \

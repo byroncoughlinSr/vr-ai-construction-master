@@ -1,192 +1,29 @@
-#!/usr/bin/env python3
-"""
-Test script for AI Image Service with Compel integration.
-Verifies that long prompts work correctly.
-"""
+"""Real Stable Diffusion renders (GPU and downloaded models only; skipped otherwise)."""
 
-import asyncio
-import sys
-from pathlib import Path
+import pytest
+import torch
 
-# Add parent directory to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from app.services.ai_image_service import AIImageService, build_architectural_prompt
 
-from app.services import AIImageService
+needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU and the Stable Diffusion model")
+
+LONG = ("two storey craftsman house, cedar shingle siding painted sage green, white trim, deep front porch with "
+        "tapered columns on stone piers, standing seam metal roof, dormer windows, flagstone path through a "
+        "cottage garden of lavender and roses, mature oak tree, warm porch lights")
 
 
-async def test_short_prompt():
-    """Test with prompt under 77 tokens."""
-    print("\n" + "="*70)
-    print("TEST 1: Short Prompt (Under 77 tokens)")
-    print("="*70)
-    
+@needs_gpu
+@pytest.mark.asyncio
+async def test_a_prompt_past_77_tokens_renders():
     service = AIImageService()
-    
-    prompt = "dog house, cedar siding, gable roof, photorealistic, 8k"
-    
-    token_count = service.count_tokens(prompt)
-    print(f"Prompt: {prompt}")
-    print(f"Token count: {token_count}/77")
-    
-    if token_count <= 77:
-        print("✅ Prompt fits in 77 tokens - will use standard generation")
-    else:
-        print("❌ Prompt exceeds 77 tokens - will use Compel")
-    
-    result = await service.generate_image(
-        prompt=prompt,
-        num_images=1,
-        num_inference_steps=20  # Fast for testing
-    )
-    
-    if result["success"]:
-        print(f"✅ Generated successfully")
-        print(f"   Image URL: {result['images'][0]['image_url']}")
-        print(f"   Used Compel: {result['metadata']['used_compel']}")
-    else:
-        print(f"❌ Generation failed: {result['error']}")
+    prompt = build_architectural_prompt(LONG, "craftsman", "sunset")
+    result = await service.generate_image(prompt=prompt, num_inference_steps=4, width=256, height=256)
+    assert result["success"], result.get("error")
+    assert result["count"] == 1 and result["images"][0]["image_url"].startswith("/generated_images/")
+    assert len(service.pipe.tokenizer.encode(prompt)) > 77
 
 
-async def test_long_prompt():
-    """Test with prompt over 77 tokens (requires Compel)."""
-    print("\n" + "="*70)
-    print("TEST 2: Long Prompt (Over 77 tokens - Requires Compel)")
-    print("="*70)
-    
-    service = AIImageService()
-    
-    # This prompt is intentionally very long
-    prompt = """SUBJECT: outdoor dog house structure,
-    small-scale pet shelter architecture,
-    residential backyard pet house,
-    STYLE: modern craftsman residential architecture adapted for dogs,
-    southern california backyard design aesthetic,
-    clean professional construction quality,
-    compact proportional design for medium to large dogs,
-    CONTEXT: placed in backyard setting,
-    appropriate scale relative to surrounding landscaping,
-    clearly a pet structure not human dwelling,
-    QUALITY: photorealistic architectural visualization,
-    professional construction photography,
-    natural outdoor daylight lighting,
-    sharp focus with high detail,
-    8k resolution quality,
-    EMPHASIS: small scale pet house structure,
-    dog-sized entrance and proportions,
-    visible size reference like nearby plants or fence"""
-    
-    token_count = service.count_tokens(prompt)
-    print(f"Prompt (first 100 chars): {prompt[:100]}...")
-    print(f"Token count: {token_count}/77")
-    
-    if token_count > 77:
-        print("✅ Prompt exceeds 77 tokens - Compel will be used")
-    else:
-        print("⚠️  Prompt fits in 77 tokens - Compel not needed")
-    
-    result = await service.generate_image(
-        prompt=prompt,
-        num_images=1,
-        num_inference_steps=20  # Fast for testing
-    )
-    
-    if result["success"]:
-        print(f"✅ Generated successfully with long prompt!")
-        print(f"   Image URL: {result['images'][0]['image_url']}")
-        print(f"   Used Compel: {result['metadata']['used_compel']}")
-        print(f"   Prompt tokens: {result['metadata']['prompt_tokens']}")
-    else:
-        print(f"❌ Generation failed: {result['error']}")
-
-
-async def test_voice_to_image():
-    """Test voice input to image generation."""
-    print("\n" + "="*70)
-    print("TEST 3: Voice-to-Image Generation")
-    print("="*70)
-    
-    service = AIImageService()
-    
-    # Simulate voice input
-    voice_text = """Doghouse made out of tongue and groove cedar siding 
-    that is 4 feet wide by 8 feet long by 5 feet high 
-    with a 30 degree pitched roof, shingle dark brown"""
-    
-    print(f"Voice input: {voice_text}")
-    
-    result = await service.generate_from_voice_input(
-        voice_text=voice_text,
-        num_options=2  # Generate 2 options
-    )
-    
-    if result["success"]:
-        print(f"✅ Generated {result['count']} options from voice input")
-        for i, img in enumerate(result['images']):
-            print(f"   Option {i+1}: {img['image_url']}")
-        print(f"   Used Compel: {result['metadata']['used_compel']}")
-        print(f"   Prompt tokens: {result['metadata']['prompt_tokens']}")
-    else:
-        print(f"❌ Generation failed: {result['error']}")
-
-
-async def test_prompt_compression():
-    """Test prompt compression fallback."""
-    print("\n" + "="*70)
-    print("TEST 4: Prompt Compression")
-    print("="*70)
-    
-    service = AIImageService()
-    
-    long_prompt = """professional architectural rendering,
-    dog house kennel structure, exterior front view,
-    DIMENSIONS: 4 feet wide by 8 feet long by 5 feet tall walls,
-    gable roof with 30 degree pitch angle,
-    MATERIALS: tongue and groove cedar wood siding vertical orientation"""
-    
-    original_tokens = service.count_tokens(long_prompt)
-    print(f"Original prompt tokens: {original_tokens}")
-    print(f"Original: {long_prompt[:80]}...")
-    
-    compressed = service.compress_prompt(long_prompt)
-    compressed_tokens = service.count_tokens(compressed)
-    
-    print(f"\nCompressed prompt tokens: {compressed_tokens}")
-    print(f"Compressed: {compressed}")
-    
-    if compressed_tokens <= 75:
-        print(f"✅ Successfully compressed from {original_tokens} to {compressed_tokens} tokens")
-    else:
-        print(f"⚠️  Still {compressed_tokens} tokens after compression")
-
-
-async def main():
-    """Run all tests."""
-    print("\n" + "="*70)
-    print("AI IMAGE SERVICE - COMPEL INTEGRATION TESTS")
-    print("="*70)
-    
-    try:
-        # Test 1: Short prompt
-        await test_short_prompt()
-        
-        # Test 2: Long prompt (main test for Compel)
-        await test_long_prompt()
-        
-        # Test 3: Voice-to-image
-        await test_voice_to_image()
-        
-        # Test 4: Compression fallback
-        await test_prompt_compression()
-        
-        print("\n" + "="*70)
-        print("ALL TESTS COMPLETED")
-        print("="*70)
-        
-    except Exception as e:
-        print(f"\n❌ Error during testing: {e}")
-        import traceback
-        traceback.print_exc()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+def test_the_prompt_frames_the_description():
+    prompt = build_architectural_prompt("a red barn", "farmhouse", "no such light")
+    assert "SUBJECT: a red barn" in prompt and "farmhouse architectural design" in prompt
+    assert "natural daylight" in prompt

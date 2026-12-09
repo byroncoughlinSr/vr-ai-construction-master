@@ -1,3 +1,4 @@
+import importlib.util
 from fastapi import APIRouter, UploadFile, File, HTTPException, Form
 from fastapi.concurrency import run_in_threadpool
 from typing import Optional
@@ -157,7 +158,7 @@ async def transcribe_audio(
         if temp_path and os.path.exists(temp_path):
             try:
                 os.unlink(temp_path)
-                logger.info(f"🗑️  Cleaned up temp file")
+                logger.info("🗑️  Cleaned up temp file")
             except Exception as e:
                 logger.warning(f"⚠️ Failed to delete temp file: {e}")
 
@@ -431,14 +432,8 @@ async def get_status():
         await run_in_threadpool(get_whisper_model)
         logger.info("✅ Whisper model is available")
         
-        # Check if AI Image Service is available
-        ai_image_available = False
-        try:
-            from app.services import get_image_service  # noqa: F401 — import check only
-            ai_image_available = True
-        except Exception as e:
-            logger.warning(f"⚠️  AI Image Service not available: {e}")
-        
+        ai_image_available = importlib.util.find_spec("diffusers") is not None
+
         return {
             "service": "Voice Processing",
             "status": "healthy",

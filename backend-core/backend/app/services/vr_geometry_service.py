@@ -1188,7 +1188,6 @@ def _build_storey(
     plant_models: list[dict] | None = None,
     furniture: dict | None = None,
     furniture_models: list[dict] | None = None,
-    kitchen_styles: list[dict] | None = None,
     room_styles: list[dict] | None = None,
     level: int = 0,
     rise: float | None = None,
@@ -1537,9 +1536,8 @@ def _build_storey(
     furniture_out, furniture_notes = build_furniture(
         furniture_spec(furniture),
         [{"id": r["id"], "name": r["name"], "bounds": r["bounds"]} for r in rooms_out],
-        openings, furniture_models, kitchen_styles,
+        openings, furniture_models, room_styles,
         blocked=[st["footprint"] for st in stairs + holes],
-        room_styles=room_styles,
     )
     notes += furniture_notes
     if stairs or holes:

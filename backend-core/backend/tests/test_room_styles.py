@@ -1,5 +1,5 @@
-"""Saved room styles (living, family, dining, bedroom, office, bathroom): the API, the
-furniture and paint of a room drawn in one, and requests that name one."""
+"""Saved room styles, one structure for every kind of room: the API, the furniture and
+paint of a room drawn in one, and requests that name one."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,39 +52,57 @@ def test_styles_are_made_cleaned_edited_and_deleted():
     sofa = _sofa()
     r = client.post("/api/v1/room-styles", json={"name": " Coastal  living ", "room_type": "Living room", "style": {
         "upholstery": "f2efe6", "accent": "#5b7c99", "wood": "", "wall_color": "#e8efef",
-        "accent_wall_color": "#5b7c99", "accent_wall_side": "Back", "models": {"Sofa": sofa, "bed": sofa}, "bogus": 1}})
+        "accent_wall_color": "#5b7c99", "accent_wall_side": "Back", "cabinet": "#ffffff",
+        "items": [{"type": "Sofa", "model_id": sofa}, {"type": "bed", "model_id": sofa}], "bogus": 1}})
     assert r.status_code == 201, r.text
     s = r.json()
     assert s["name"] == "Coastal living" and s["room_type"] == "living"
     assert s["upholstery"] == "#f2efe6" and s["wood"] is None and s["accent_wall_side"] == "back"
-    # Any piece may be in a style now (the designer picks); the older models form becomes items.
     assert s["models"] == {"sofa": sofa, "bed": sofa}
     assert [i["type"] for i in s["items"]] == ["sofa", "bed"]
-    assert "bogus" not in s and s["bedding"] is None
+    assert "bogus" not in s and "cabinet" not in s and "bedding" not in s  # only a living room's fields
 
     # Names are unique however they are written; the type and models must be real.
     assert client.post("/api/v1/room-styles", json={"name": "coastal living", "room_type": "bedroom"}).status_code == 422
     assert client.post("/api/v1/room-styles", json={"name": "Other", "room_type": "garage"}).status_code == 422
     assert client.post("/api/v1/room-styles", json={"name": "Other"}).status_code == 422
     assert client.post("/api/v1/room-styles", json={"name": "Other", "room_type": "office",
-                                                    "style": {"models": {"desk": 999}}}).status_code == 422
+                                                    "style": {"items": [{"type": "desk", "model_id": 999}]}}).status_code == 422
 
     r = client.put(f"/api/v1/room-styles/{s['id']}", json={"style": {"accent": None, "rug": "#c9bba4"}})
     assert r.json()["accent"] is None and r.json()["rug"] == "#c9bba4" and r.json()["upholstery"] == "#f2efe6"
     assert r.json()["models"] == {"sofa": sofa, "bed": sofa}  # what wasn't sent is kept
     listing = client.get("/api/v1/room-styles").json()
     assert [x["name"] for x in listing["styles"]] == ["Coastal living"]
-    assert set(listing["room_types"]) == {"living", "family", "dining", "bedroom", "office", "bathroom"}
-    assert "bed" in listing["model_pieces"]["bedroom"] and listing["defaults"]["bathroom"]["vanity"]
+    assert listing["room_types"] == ["kitchen", "living", "family", "dining", "bedroom", "office", "bathroom"]
+    assert listing["item_choices"]["bedroom"][0] == "bed" and listing["defaults"]["bathroom"]["vanity"]
+    kitchen_fields = {f["key"]: f for f in listing["fields"]["kitchen"]}
+    assert kitchen_fields["door"]["choices"] == ["flat", "shaker", "raised"] and kitchen_fields["crown"]["kind"] == "flag"
+    assert all(f["group"] == "paint" or f["key"] != "wall_color" for f in listing["fields"]["living"])
 
     assert client.delete(f"/api/v1/room-styles/{s['id']}").status_code == 200
     assert client.get("/api/v1/room-styles").json()["styles"] == []
     assert client.delete(f"/api/v1/room-styles/{s['id']}").status_code == 404
 
 
+def test_a_kitchen_style_has_cabinetry_and_a_change_of_type_keeps_only_that_types_fields():
+    r = client.post("/api/v1/room-styles", json={"name": "Farmhouse", "room_type": "Kitchen", "style": {
+        "cabinet": "cream", "door": "Shaker", "uppers": "stained glass", "crown": True, "backsplash": "mosaic",
+        "wall_color": "#eeeeee", "upholstery": "#123456"}})
+    assert r.status_code == 201, r.text
+    k = r.json()
+    assert k["room_type"] == "kitchen" and k["door"] == "shaker" and k["crown"] is True and k["backsplash"] == "mosaic"
+    assert k["uppers"] is None  # a choice that names none of its options is left unset
+    assert k["cabinet"].startswith("#") and k["wall_color"] == "#eeeeee" and "upholstery" not in k
+    r = client.put(f"/api/v1/room-styles/{k['id']}", json={"room_type": "dining", "style": {"wood": "#5a3f2e"}})
+    d = r.json()
+    assert d["room_type"] == "dining" and "cabinet" not in d and d["wood"] == "#5a3f2e" and d["wall_color"] == "#eeeeee"
+
+
 def test_a_deleted_model_is_dropped_from_the_style_houses_use():
     sofa = _sofa()
-    client.post("/api/v1/room-styles", json={"name": "Den", "room_type": "family", "style": {"models": {"sofa": sofa}}})
+    client.post("/api/v1/room-styles", json={"name": "Den", "room_type": "family",
+                                             "style": {"items": [{"type": "sofa", "model_id": sofa}]}})
     db = TestingSessionLocal()
     assert rs.ready_styles(db)[0]["models"] == {"sofa": sofa}
     db.delete(db.get(PlantModel, sofa))
@@ -97,7 +115,8 @@ def test_a_deleted_model_is_dropped_from_the_style_houses_use():
 ROOM = {"id": 1, "name": "Living Room", "bounds": {"x0": 0.0, "x1": 4.8768, "z0": 0.0, "z1": 4.2672}}
 COASTAL = {"id": 1, "name": "Coastal living", "room_type": "living", "upholstery": "#f2efe6", "accent": "#5b7c99",
            "wood": "#c8b28e", "rug": "#d9cdb4", "bedding": None, "vanity": None, "wall_color": "#e8efef",
-           "accent_wall_color": "#5b7c99", "accent_wall_side": "back", "ceiling_color": None, "models": {"armchair": 4}}
+           "accent_wall_color": "#5b7c99", "accent_wall_side": "back", "ceiling_color": None,
+           "items": [{"type": "armchair", "model_id": 4, "count": 1}], "models": {"armchair": 4}}
 CHAIR_MODEL = {"id": 4, "name": "Blue armchair", "url": "/plant_models/4/m.glb", "aspect": 1.0, "height_ft": 3.0,
                "turn": 0, "footprint": (0.9, 0.9)}
 
@@ -106,7 +125,7 @@ def _build(items, styles=None, spec_styles=None, models=None):
     spec = {"rooms": {ROOM["name"]: items}}
     if spec_styles is not None:
         spec["styles"] = spec_styles
-    return vf.build_furniture(vf.furniture_spec(spec), [ROOM], [], models, None, room_styles=styles)
+    return vf.build_furniture(vf.furniture_spec(spec), [ROOM], [], models, styles)
 
 
 def _mesh(out, kind):

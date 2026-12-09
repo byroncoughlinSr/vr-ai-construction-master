@@ -206,19 +206,50 @@ def test_what_does_not_fit_is_noted():
 
 def test_a_photo_model_replaces_the_drawn_piece():
     models = [{"id": 7, "name": "Grandma's armchair", "url": "/plant_models/7/model-a.glb", "aspect": 0.9,
-               "height_ft": 3.5}]
+               "height_ft": 3.5, "footprint": (0.9, 0.95)}]
     out, _ = _build([{"type": "armchair", "name": "grandmas armchairs"}, {"type": "sofa"}], models=models)
     assert [m["model_id"] for m in out["models"]] == [7]
-    assert out["models"][0]["scale"] == pytest.approx(3.5 * 0.3048, abs=0.01)
+    assert out["models"][0]["scale"]["y"] == pytest.approx(3.5 * 0.3048, abs=0.01)
     assert [p["type"] for p in out["pieces"]] == ["sofa"]
 
 
+def test_a_model_without_a_readable_file_is_drawn():
+    models = [{"id": 7, "name": "Armchair", "url": "/plant_models/7/model-a.glb", "height_ft": 3.5}]
+    out, _ = _build([{"type": "armchair", "name": "armchair"}], models=models)
+    assert out["models"] == [] and [p["type"] for p in out["pieces"]] == ["armchair"]
+
+
+def test_a_small_table_model_is_scaled_to_seat_its_chairs_next_to_a_chair_model():
+    # A round table photographed 2.6 ft tall comes out 2.9 ft across: too small for four chairs.
+    table = {"id": 19, "name": "kitchen_table", "url": "/plant_models/19/m.glb", "height_ft": 2.6,
+             "footprint": (1.115, 1.115)}
+    chair = {"id": 15, "name": "Grey upholstered dining chair", "url": "/plant_models/15/m.glb", "height_ft": 3.25,
+             "footprint": (0.524, 0.588)}
+    style = {"name": "Bistro", "room_type": "kitchen", "items": [], "models": {"round table": 19, "dining chair": 15}}
+    room = {"id": 2, "name": "Kitchen", "bounds": {"x0": 0.0, "x1": 4.5, "z0": 0.0, "z1": 4.5}}
+    spec = vf.furniture_spec({"rooms": {"Kitchen": [{"type": "round table", "seats": 4},
+                                                     {"type": "dining chair", "count": 4}]},
+                              "styles": {"Kitchen": "Bistro"}})
+    out, notes = vf.build_furniture(spec, [room], [], [table, chair], [style])
+    assert notes == []
+    (top,) = [m for m in out["models"] if m["type"] == "round table"]
+    chairs = [m for m in out["models"] if m["type"] == "dining chair"]
+    assert len(chairs) == 4 and not out["pieces"]  # the listed chairs are the table's, not four more by the walls
+    width = max(c[0] for c in top["outline"]) - min(c[0] for c in top["outline"])
+    assert width == pytest.approx(1.115 * 2.6 * 0.3048 * vf.MAX_STRETCH, abs=0.01)  # grown toward 4 ft, at most 35%
+    assert top["scale"]["y"] == pytest.approx(2.6 * 0.3048, abs=0.001)  # its measured height kept
+    assert chairs[0]["scale"]["y"] == pytest.approx(3.25 * 0.3048, abs=0.001)
+    assert {c["group"] for c in chairs} == {top["group"]} == {"Kitchen/0"}  # they move with the table
+
+
 def test_a_turned_photo_model_is_turned_in_the_house():
-    model = {"id": 7, "name": "Island", "url": "/plant_models/7/model-a.glb", "aspect": 2.0, "height_ft": 3.0}
+    model = {"id": 7, "name": "Island", "url": "/plant_models/7/model-a.glb", "aspect": 2.0, "height_ft": 3.0,
+             "footprint": (2.0, 1.0)}
     item = [{"type": "kitchen island", "name": "island", "seats": 2}]
     plain = _build(item, room=KITCHEN, openings=[], models=[model])[0]
     turned = _build(item, room=KITCHEN, openings=[], models=[{**model, "turn": 180}])[0]
     assert turned["models"][0]["yaw"] == (plain["models"][0]["yaw"] + 180) % 360
+    assert turned["models"][0]["turn"] == 180 and "turn" not in plain["models"][0]  # the headset saves yaw − turn
     assert _boxes(turned) == _boxes(plain)  # it stands in the same place, stools and all
 
 
@@ -235,8 +266,8 @@ def test_a_photo_model_takes_its_real_size_turned_too():
 
 
 def test_a_photo_model_matches_a_longer_name_too():
-    desk = {"id": 4, "name": "Office desk", "url": "/plant_models/4/model-a.glb", "aspect": 1, "height_ft": 2.5}
-    plain = {"id": 5, "name": "Desk", "url": "/plant_models/5/model-a.glb", "aspect": 1, "height_ft": 2.5}
+    desk = {"id": 4, "name": "Office desk", "url": "/plant_models/4/model-a.glb", "height_ft": 2.5, "footprint": (1, 1)}
+    plain = {"id": 5, "name": "Desk", "url": "/plant_models/5/model-a.glb", "height_ft": 2.5, "footprint": (1, 1)}
     out, _ = _build([{"type": "desk", "name": "my office desk"}], models=[plain, desk])
     assert [m["model_id"] for m in out["models"]] == [4]
 
@@ -382,60 +413,62 @@ def test_a_corner_stove_with_counters_running_to_the_fridge():
     assert cz[0] == pytest.approx(max(sz), abs=0.01) and cz[-1] == pytest.approx(fz[0], abs=0.01)
 
 
-BYRON = {"id": 1, "name": "Byron's kitchen", "cabinet": "#ece4d4", "door": "raised", "uppers": "glass",
-         "handle": "#3b2e27", "crown": True, "top": "#1b1b1d", "fleck": "#8f8a80", "backsplash": "mosaic",
-         "backsplash_color": "#4a5058", "stove_model_id": 9, "fridge_model_id": None}
+BYRON = {"id": 1, "name": "Byron's kitchen", "room_type": "kitchen", "cabinet": "#ece4d4", "door": "raised",
+         "uppers": "glass", "handle": "#3b2e27", "crown": True, "top": "#1b1b1d", "fleck": "#8f8a80",
+         "backsplash": "mosaic", "backsplash_color": "#4a5058", "wood": None,
+         "items": [{"type": "stove", "model_id": 9, "count": 1}], "models": {"stove": 9}}
 STOVE_MODEL = {"id": 9, "name": "Stove and microwave", "url": "/plant_models/9/model-a.glb", "aspect": 0.43,
                "height_ft": 5.8, "turn": 0, "footprint": (0.43, 0.40)}
 
 
-def test_a_kitchen_style_is_read_and_survives_cleaning_again():
+def test_a_pieces_style_goes_on_its_room_and_survives_cleaning_again():
     spec = vf.furniture_spec({"rooms": {"Kitchen": [{"type": "counter", "style": " Byron's  kitchen "},
-                                                      {"type": "sofa", "style": "Byron's kitchen"}]}})
-    assert spec["rooms"]["Kitchen"] == [{"type": "counter", "style": "Byron's kitchen"}, {"type": "sofa"}]
+                                                      {"type": "sofa"}]}})
+    assert spec["rooms"]["Kitchen"] == [{"type": "counter"}, {"type": "sofa"}]
+    assert spec["styles"] == {"Kitchen": "Byron's kitchen"}
     assert vf.furniture_spec(spec) == spec
 
 
 def test_a_kitchen_style_draws_the_whole_kitchen_and_puts_its_stove_in_the_corner():
-    out, notes = _build([
-        {"type": "stove", "name": "stove", "corner": "front-right", "style": "byron kitchen"},  # as the AI names it
+    spec = vf.furniture_spec({"rooms": {"Kitchen": [
+        {"type": "stove", "name": "stove", "corner": "front-right"},  # as the AI names it
         {"type": "counter", "between": ["stove", "refrigerator"]},
         {"type": "refrigerator", "place": "back"},
         {"type": "kitchen island", "place": "center", "seats": 0},
-    ], room=KITCHEN, openings=[OPEN_LEFT, {**WINDOW, "line": 4.572, "lo": 0.2, "hi": 2.6}], models=[STOVE_MODEL],
-        styles=[BYRON])
+    ]}, "styles": {"Kitchen": "byron kitchen"}})
+    out, notes = vf.build_furniture(spec, [KITCHEN], [OPEN_LEFT, {**WINDOW, "line": 4.572, "lo": 0.2, "hi": 2.6}],
+                                    [STOVE_MODEL], [BYRON])
     assert notes == []
     (corner,), (counter,), (island,) = (_by_type(out, k) for k in ("stove", "counter", "kitchen island"))
-    # Every kitchen piece in the style: its cabinet colour, raised doors, glass uppers, granite, mosaic.
     for piece in (corner, counter, island):
         assert "ece4d4" in piece["mesh"] and "1b1b1d" in piece["mesh"] and "door_raised" in piece["mesh"]
     assert "-glass" in counter["mesh"] and "splash_mosaic" in counter["mesh"] and "-crown" in counter["mesh"]
-    # The stove is the style's photo model, standing on the corner's diagonal facing out of it.
     (stove,) = [m for m in out["models"] if m["type"] == "stove"]
-    assert stove["model_id"] == 9 and stove["scale"] == pytest.approx(5.8 * 0.3048, abs=0.01)
+    assert stove["model_id"] == 9 and stove["scale"]["y"] == pytest.approx(5.8 * 0.3048, abs=0.01)
     assert stove["yaw"] == pytest.approx(45.0)
     assert "-model" in corner["mesh"] and "range_w" in corner["mesh"]
     cx = sum(c[0] for c in corner["outline"]) / 4
     cz = sum(c[1] for c in corner["outline"]) / 4
     assert stove["position"]["x"] < cx and stove["position"]["z"] > cz  # out of the front-right corner
-    # The drawn part is only the cabinet round it: no range or hood of its own.
     mesh = out["meshes"][corner["mesh"]]
     assert all(g["color"] != vf._rgb("#3b3b3b") for g in mesh["groups"])
 
 
 def test_a_style_the_request_names_is_put_on_the_kitchen_when_the_ai_leaves_it_out():
-    raw = {"rooms": {"Kitchen": [{"type": "stove", "corner": "front-right"}, {"type": "counter"}, {"type": "rug"}],
-                     "Office": [{"type": "desk"}]}}
-    spec = vf.with_named_style(raw, "Make the kitchen in Byron's kitchen style", ["Byron's kitchen", "Beach"])
-    assert [i.get("style") for i in spec["rooms"]["Kitchen"]] == ["Byron's kitchen", "Byron's kitchen", None]
-    assert "style" not in spec["rooms"]["Office"][0]
-    # Not named: left as the AI sent it; one the AI gave is kept.
-    assert "style" not in vf.with_named_style(raw, "a white kitchen", ["Byron's kitchen"])["rooms"]["Kitchen"][0]
-    # An "auto" nobody asked for is dropped; "furnish the house" keeps it.
-    assert "auto" not in vf.with_named_style({**raw, "auto": False}, "Byron's kitchen style", ["Byron's kitchen"])
-    assert vf.with_named_style({**raw, "auto": True}, "furnish the house", [])["auto"] is True
-    given = {"rooms": {"Kitchen": [{"type": "counter", "style": "Beach"}]}}
-    assert vf.with_named_style(given, "byrons kitchen", ["Byron's kitchen", "Beach"])["rooms"]["Kitchen"][0]["style"] == "Beach"
+    styles = [{"name": "Byron's kitchen", "room_type": "kitchen"}, {"name": "Beach", "room_type": "living"}]
+    rooms = ["Kitchen", "Office", "Living Room"]
+    raw = {"rooms": {"Kitchen": [{"type": "stove", "corner": "front-right"}, {"type": "counter"}]}}
+    spec = vf.with_named_room_style(raw, "Make the kitchen in Byron's kitchen style", styles, rooms)
+    assert spec["styles"] == {"Kitchen": "Byron's kitchen"}
+    assert "styles" not in vf.with_named_room_style(raw, "a white kitchen", styles, rooms)
+    given = {**raw, "styles": {"Kitchen": "Beach"}}
+    assert vf.with_named_room_style(given, "Beach", styles, rooms)["styles"] == {"Kitchen": "Beach"}
+
+
+def test_an_auto_nobody_asked_for_is_dropped_from_a_change():
+    raw = {"auto": False, "rooms": {"Kitchen": [{"type": "counter"}]}}
+    assert "auto" not in vf.clean_furniture_change(raw, "Byron's kitchen style")
+    assert vf.clean_furniture_change({**raw, "auto": True}, "furnish the house")["auto"] is True
 
 
 def test_a_style_mesh_has_its_doors_backsplash_and_crown():
@@ -488,21 +521,41 @@ def test_a_style_newly_put_on_a_room_brings_its_items():
 
     rooms = [{"name": "Kitchen", "dimensions": {"length": 14, "width": 13}},
              {"name": "Living Room", "dimensions": {"length": 16, "width": 14}}]
-    kitchen = [{"name": "Farmhouse", "items": [{"type": "dishwasher", "model_id": None, "count": 1},
-                                               {"type": "counter", "model_id": None, "count": 1}]}]
-    living = [{"name": "Coastal", "items": [{"type": "piano", "model_id": 3, "count": 1}]}]
+    styles = [{"name": "Farmhouse", "room_type": "kitchen", "items": [{"type": "dishwasher", "model_id": None, "count": 1}]},
+              {"name": "Coastal", "room_type": "living", "items": [{"type": "piano", "model_id": 3, "count": 1}]}]
     current = {"auto": True}
-    change = furniture_spec({"rooms": {"Kitchen": [{"type": "counter", "style": "Farmhouse"}]},
-                             "styles": {"Living Room": "Coastal"}})
-    out = with_style_items(change, current, rooms, kitchen, living)
-    assert [i["type"] for i in out["rooms"]["Kitchen"]] == ["counter", "dishwasher"]  # the counter isn't doubled
+    change = furniture_spec({"rooms": {"Kitchen": []}, "styles": {"Kitchen": "Farmhouse", "Living Room": "Coastal"}})
+    out = with_style_items(change, current, rooms, styles)
+    assert [i["type"] for i in out["rooms"]["Kitchen"]] == ["counter", "dishwasher"]  # cabinetry to draw the style on
     living_items = [i["type"] for i in out["rooms"]["Living Room"]]
     assert living_items[0] == "sofa" and living_items[-1] == "piano"  # auto furniture written out, plus the piano
 
     # Already on the room: a change that takes the dishwasher out keeps it out.
-    current = {"rooms": out["rooms"], "styles": {"Living Room": "Coastal"}}
-    again = furniture_spec({"rooms": {"Kitchen": [{"type": "counter", "style": "Farmhouse"}]}})
-    assert [i["type"] for i in with_style_items(again, current, rooms, kitchen, living)["rooms"]["Kitchen"]] == ["counter"]
+    current = {"rooms": out["rooms"], "styles": {"Kitchen": "Farmhouse", "Living Room": "Coastal"}}
+    again = furniture_spec({"rooms": {"Kitchen": [{"type": "counter"}]}, "styles": {"Kitchen": "Farmhouse"}})
+    assert [i["type"] for i in with_style_items(again, current, rooms, styles)["rooms"]["Kitchen"]] == ["counter"]
+
+
+def test_stools_without_an_island_are_all_placed():
+    out, notes = _build([{"type": "bar stool", "count": 3}])
+    assert notes == [] and [p["type"] for p in out["pieces"]] == ["bar stool"] * 3
+
+
+def test_a_toilet_room_too_small_for_the_usual_clearance_still_gets_its_toilet():
+    # 3 x 5 ft water closet, door in the short front wall.
+    room = {"id": 1, "name": "Toilet Room", "bounds": {"x0": 0.0, "x1": 0.9144, "z0": 0.0, "z1": 1.524}}
+    door = {"axis": "x", "line": 0.0, "lo": 0.05, "hi": 0.86, "bottom": 0.0, "top": 2.03, "kind": "door"}
+    out, notes = _build([{"type": "toilet"}], room=room, openings=[door])
+    assert notes == [] and [p["type"] for p in out["pieces"]] == ["toilet"]
+
+
+def test_moved_pieces_keep_their_spot_to_the_centimetre():
+    spec = {"rooms": {"Living Room": [{"type": "sofa"}]}}
+    sizes = {"Living Room": (4.2672, 3.6576)}
+    moved = vf.move_piece(spec, {"room": "Living Room", "item": 0, "width": 7.0, "depth": 3.2}, "Living Room",
+                          5.123, 6.789, 90.0, sizes)
+    (item,) = vf.furniture_spec(moved)["rooms"]["Living Room"]
+    assert (item["x"], item["z"], item["rotation"]) == (5.12, 6.79, 90.0)
 
 
 def test_a_dishwasher_is_furniture():

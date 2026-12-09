@@ -16,13 +16,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import AIGeneration, FloorPlan, Material, Project
-from . import kitchen_style_service, plant_model_service, room_style_service
+from . import plant_model_service, room_style_service
 from .vr_exterior import exterior_spec
 from .vr_furniture import (
-    _KITCHEN, PIECES, MoveError, furniture_spec, merge_furniture, move_piece, prune_furniture, rename_furniture_rooms,
-    room_kind, shown_furniture, style_item_types, with_style_items,
+    MoveError, furniture_spec, merge_furniture, move_piece, prune_furniture, rename_furniture_rooms, room_kind,
+    shown_furniture, style_item_types, with_style_items,
 )
-from .vr_plants import name_key
 from .vr_geometry_service import (
     FT_TO_M,
     LayoutError,
@@ -265,9 +264,12 @@ def _sized_rooms(plan: FloorPlan) -> list[dict]:
 
 
 def room_furniture(plan: FloorPlan) -> list[dict]:
-    """Each room's furniture as the dashboard edits it: ``{name, kind, level, items,
-    auto, style, kitchen_style}``. A room ``auto`` furnishes is shown with what it gets
-    (``auto: true``) until it is saved with a list of its own."""
+    """Each room's furniture as the dashboard edits it.
+
+    Returns:
+        ``[{name, kind, level, items, auto, style}]``: a room ``auto`` furnishes is
+        shown with what it gets (``auto: true``) until it is saved with a list of its own.
+    """
     spec = plan.furniture or {}
     rooms = _sized_rooms(plan)
     shown = (shown_furniture(spec, rooms) or {}).get("rooms") or {}
@@ -284,19 +286,24 @@ def room_furniture(plan: FloorPlan) -> list[dict]:
             "items": [dict(i) for i in items],
             "auto": bool(spec.get("auto")) and name.strip().lower() not in listed,
             "style": styles.get(name.strip().lower()),
-            "kitchen_style": next((i["style"] for i in items if i.get("style")), None),
         })
     return out
 
 
 def set_room_furniture(db: Session, plan: FloorPlan, room: str, items: Any = None, *, style: Any = ...,
-                       kitchen_style: Any = ..., reset: bool = False) -> FloorPlan:
+                       reset: bool = False) -> FloorPlan:
     """The dashboard's edit of one room's furniture, on ``plan`` in place (not committed).
 
-    ``items`` (a list) becomes the room's own list; ``style`` / ``kitchen_style`` (a
-    name, or None/"" for none; left out: unchanged) put a saved style on it, which adds
-    the style's items the room lacks (``with_style_items``). ``reset`` gives the room
-    back to automatic furnishing (its list is dropped)."""
+    Args:
+        room: The room's name.
+        items: Its new list of pieces; None keeps what it has.
+        style: A saved style's name ("" or None takes it off); left out: unchanged. A
+            style newly put on adds its items the room lacks (``with_style_items``).
+        reset: Give the room back to automatic furnishing (its list is dropped).
+
+    Returns:
+        ``plan``. Raises FloorPlanError for an unknown room or items that are not a list.
+    """
     name = next((str(r["name"]) for r in plan.rooms or [] if isinstance(r, dict)
                  and str(r.get("name") or "").strip().lower() == str(room or "").strip().lower()), None)
     if name is None:
@@ -316,24 +323,12 @@ def set_room_furniture(db: Session, plan: FloorPlan, room: str, items: Any = Non
     if not isinstance(items, list):
         raise FloorPlanError("items must be a list")
     items = [dict(i) for i in items if isinstance(i, dict)]
-    if kitchen_style is not ...:
-        ks = " ".join(str(kitchen_style or "").split())
-        for i in items:
-            i.pop("style", None)
-        if ks:
-            kitchen = [i for i in items if (find := PIECES.get(name_key(i.get("type")))) and find.builder in _KITCHEN]
-            if not kitchen:  # a kitchen style is a look for cabinets: start with a run of them
-                items.insert(0, {"type": "counter"})
-                kitchen = items[:1]
-            for i in kitchen:
-                i["style"] = ks
     raw: dict = {"rooms": {name: items}}
     if style is not ...:
         raw["styles"] = {name: " ".join(str(style or "").split())}
     change = furniture_spec(raw) or {"rooms": {name: []}}
     change.setdefault("rooms", {name: []})
-    change = with_style_items(change, current, _sized_rooms(plan),
-                              kitchen_style_service.ready_styles(db), room_style_service.ready_styles(db))
+    change = with_style_items(change, current, _sized_rooms(plan), room_style_service.ready_styles(db))
     names = [str(r.get("name")) for r in plan.rooms or [] if isinstance(r, dict)]
     plan.furniture = prune_furniture(merge_furniture(current, change), names)
     db.add(plan)
@@ -347,7 +342,6 @@ def furniture_choices(db: Session) -> dict:
     return {
         "piece_types": style_item_types(),
         "room_styles": [{"name": s.name, "room_type": s.room_type} for s in room_style_service.list_styles(db)],
-        "kitchen_styles": [s.name for s in kitchen_style_service.list_styles(db)],
     }
 
 
@@ -388,8 +382,7 @@ def update_paint(db: Session, plan: FloorPlan, paint: Any, source: str | None = 
 
 
 def site_summary(plan: FloorPlan, plant_models: list[str] | None = None,
-                 furniture_models: list[str] | None = None, kitchen_styles: list[str] | None = None,
-                 room_styles: list[dict] | None = None) -> dict:
+                 furniture_models: list[str] | None = None, room_styles: list[dict] | None = None) -> dict:
     """Where things are, in feet, so the AI can place plants and paths around the
     house: the footprint, the front door (and which way it faces), each room's
     rectangle, the other doors to the yard and the open (outdoor) parts of the footprint.
@@ -466,10 +459,7 @@ def site_summary(plan: FloorPlan, plant_models: list[str] | None = None,
         site["plant_models"] = plant_models[:20]
     if furniture_models:
         site["furniture_models"] = furniture_models[:20]
-    if kitchen_styles:
-        site["kitchen_styles"] = kitchen_styles[:10]
     if room_styles:
-        # Saved looks for the other rooms: what each is called and the kind of room it is for.
         site["room_styles"] = [{"name": s["name"], "room": s["room_type"]} for s in room_styles[:20]]
     return site
 
@@ -559,7 +549,6 @@ def geometry_for_plan(
     optimize_for_vr: bool = True,
     plant_models: list[dict] | None = None,
     furniture_models: list[dict] | None = None,
-    kitchen_styles: list[dict] | None = None,
     room_styles: list[dict] | None = None,
 ) -> dict:
     """VR geometry for one floor-plan version, named after the house.
@@ -572,7 +561,6 @@ def geometry_for_plan(
         plant_models=plant_models,
         furniture=plan.furniture,
         furniture_models=furniture_models,
-        kitchen_styles=kitchen_styles,
         room_styles=room_styles,
         materials=materials,
         project_id=plan.project_id,
@@ -628,7 +616,6 @@ def geometry_for_project(
             plan, materials, target_platform, optimize_for_vr,
             plant_models=plant_model_service.ready_models(db, "plant"),
             furniture_models=plant_model_service.ready_models(db, "furniture"),
-            kitchen_styles=kitchen_style_service.ready_styles(db),
             room_styles=room_style_service.ready_styles(db),
         )
 

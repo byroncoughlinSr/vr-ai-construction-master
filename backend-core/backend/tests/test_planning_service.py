@@ -234,7 +234,7 @@ def test_both_prompts_describe_furniture():
     assert '{"scope": "furniture", "furniture":' in refine
     assert '"kitchen island"' in refine
     assert '"between": [type, type]' in refine and 'sits diagonally across it' in refine
-    assert '"style": "kitchen style name"' in refine and 'kitchen_styles' in refine
+    assert 'SITE "room_styles"' in refine and 'kitchen_styles' not in refine
 
 
 def test_plan_without_phases_gets_its_construction_planned():
