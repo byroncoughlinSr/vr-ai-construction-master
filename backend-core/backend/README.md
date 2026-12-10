@@ -22,6 +22,7 @@ Bind `0.0.0.0` so the headset can reach the server. Migrations run on startup.
 ```bash
 alembic revision --autogenerate -m "message"   # after changing a model
 python -m scripts.seed_example_floor_plan      # add the example house "Maple Hollow Cottage"
+python -m scripts.refinish_models              # give older photo models double-sided materials and solid backs
 pytest                                         # all tests (in-memory SQLite)
 pytest tests/test_vr_furniture.py -k move      # a subset
 ```

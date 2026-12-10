@@ -45,6 +45,8 @@ The three parts share no code. They agree only on the JSON sent between them.
   brings (each optionally a photo model). Every room type uses the same structure.
 - **Model libraries.** Turn a photo, or a description Stable Diffusion draws, into a 3D model of a
   plant or a piece of furniture. You can turn it to face the right way and recolour it.
+  The side the photo can't see is guessed, so cabinet-like pieces (islands, counters, cabinets,
+  dressers, appliances, fireplaces) get a solid back wherever the guess left it open.
 - **Construction controls.** A schedule (Gantt, templates, baseline), budget with earned value,
   expenses and change orders, permits and inspections with gate tasks, the punch list, and
   crew & equipment. The construction plan lives in [pm-mcp](#pm-mcp), a board shared with other
@@ -99,6 +101,7 @@ everything, and `./restart_backend.sh` restarts only the API. Interactive API do
 `http://<server>:8000/docs`.
 
 To add an example house, run `python -m scripts.seed_example_floor_plan` in `backend-core/backend`.
+`python -m scripts.refinish_models` brings models made before solid backs up to date.
 It creates "Maple Hollow Cottage".
 
 ### Headset app

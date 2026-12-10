@@ -45,7 +45,7 @@ from ..background import run_in_background
 from ..config import settings
 from ..database import SessionLocal
 from ..models.plant_model import PlantModel
-from . import model_colors
+from . import model_backs, model_colors
 from .vr_exterior import color_hex
 
 logger = logging.getLogger(__name__)
@@ -110,9 +110,11 @@ def prepare_photo(data: bytes) -> bytes:
     return out.getvalue()
 
 
-def normalize_glb(raw: Path, out: Path, up_axis: str = "y") -> dict:
-    """Stand the model up (y up), centre its base on the origin, make it 1 m tall,
-    and write it as ``out``. Returns ``{"aspect": width / height, "triangles": n}``."""
+def normalize_glb(raw: Path, out: Path, up_axis: str = "y", solid_back: bool = False) -> dict:
+    """Stand the model up (y up), centre its base on the origin, make it 1 m tall, draw
+    its materials from both sides, give it a solid back (``solid_back``: a cabinet-like
+    piece whose photo faces +z, ``model_backs.close_back``), and write it as ``out``.
+    Returns ``{"aspect": width / height, "triangles": n}``."""
     import numpy as np
     import trimesh
 
@@ -132,6 +134,11 @@ def normalize_glb(raw: Path, out: Path, up_axis: str = "y") -> dict:
     scale = np.eye(4)
     scale[:3, :3] *= 1.0 / size[1]
     scene.apply_transform(scale @ move)
+    model_backs.double_sided(scene)
+    if solid_back:
+        covered = model_backs.close_back(scene)
+        if covered:
+            logger.info(f"🪵 Closed {covered:.0%} of the back of {out.parent.name}/{out.name}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(scene.export(file_type="glb"))
     triangles = sum(len(g.faces) for g in scene.geometry.values() if hasattr(g, "faces"))
@@ -143,6 +150,11 @@ def normalize_glb(raw: Path, out: Path, up_axis: str = "y") -> dict:
 class Provider:
     name = "none"
     up_axis = "y"  # which way is up in what it returns
+
+    @property
+    def faces_photo(self) -> bool:
+        """Whether its models face the photo toward +z, so -z is the side nobody saw."""
+        return False
 
     def problem(self) -> str | None:
         """Why it cannot run, or None when it is ready."""
@@ -165,6 +177,11 @@ class ReplicateProvider(Provider):
         if not settings.replicate_api_token:
             return "set REPLICATE_API_TOKEN in the backend's .env to make 3D models on Replicate"
         return None
+
+    @property
+    def faces_photo(self) -> bool:
+        """TRELLIS turns the photographed side toward +z; other models are unknown."""
+        return "trellis" in settings.replicate_3d_model.lower()
 
     def _headers(self) -> dict:
         """The authorization header for Replicate's API."""
@@ -575,6 +592,42 @@ def reset_colors(db: Session, model: PlantModel) -> None:
     _switch_file(db, model, name)
 
 
+def _refinish_file(path: Path, solid_back: bool, out: Path) -> float | None:
+    """Write ``path`` to ``out`` double-sided and, with ``solid_back``, with a closed back.
+    Returns the share of the back covered (0 when none was needed), or None when
+    nothing changed and nothing was written."""
+    import trimesh
+
+    scene = trimesh.load(str(path), force="scene")
+    materials = [getattr(g.visual, "material", None) for g in scene.geometry.values()]
+    sided = all(getattr(m, "doubleSided", True) for m in materials if m is not None)
+    model_backs.double_sided(scene)
+    covered = model_backs.close_back(scene) if solid_back and not model_backs.has_back(scene) else 0.0
+    if sided and not covered:
+        return None
+    out.write_bytes(scene.export(file_type="glb"))
+    return covered
+
+
+def refinish(db: Session, model: PlantModel) -> float | None:
+    """Bring a model made before double-sided materials and solid backs up to date (its
+    original colours too). Returns the share of its back that was covered, or None when
+    it was already up to date."""
+    current = _model_file(model)
+    solid_back = (
+        model.kind == "furniture" and model.provider == "replicate"
+        and ReplicateProvider().faces_photo and model_backs.needs_back(model.name)
+    )
+    original = model_folder(model.id) / ORIGINAL_COLORS
+    if original.exists():
+        _refinish_file(original, solid_back, original)
+    name = f"model-{uuid.uuid4().hex[:8]}.glb"
+    covered = _refinish_file(current, solid_back, current.parent / name)
+    if covered is not None:
+        _switch_file(db, model, name)
+    return covered
+
+
 def is_running(model_id: int) -> bool:
     """Whether model ``model_id``'s job is running in this process."""
     return model_id in _active
@@ -633,7 +686,8 @@ async def _make(model_id: int) -> None:
             raw = await provider.reconstruct(image, Path(tmp))
             up = (settings.plant_model_up_axis or provider.up_axis).strip().lower()
             name = f"model-{uuid.uuid4().hex[:8]}.glb"
-            info = await asyncio.to_thread(normalize_glb, raw, folder / name, up)
+            solid_back = model.kind == "furniture" and provider.faces_photo and model_backs.needs_back(model.name)
+            info = await asyncio.to_thread(normalize_glb, raw, folder / name, up, solid_back)
         old = model.model_path
         if _update(model_id, status="ready", model_path=f"{model_id}/{name}", **info) is None:
             shutil.rmtree(folder, ignore_errors=True)

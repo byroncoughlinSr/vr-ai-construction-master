@@ -35,6 +35,7 @@ pytest tests/test_api.py::test_name   # one test
 alembic revision --autogenerate -m "msg"  # new migration
 alembic upgrade head                      # apply migrations (the backend also runs them on startup)
 python -m scripts.seed_example_floor_plan # migrate + add the example house "Maple Hollow Cottage"
+python -m scripts.refinish_models         # older photo models → double-sided, solid backs (new file names)
 docker compose up -d postgres pgadmin   # DB only — the backend container would take port 8000 from
                                         # the native uvicorn (docker-compose.prod.yml has profiles)
 ```
@@ -277,7 +278,14 @@ photo plant models). Headset side: `ExteriorBuilder.kt` (roof meshes via
 photo, or a description that Stable Diffusion draws, is turned into a `.glb` in the background by
 `PLANT_MODEL_PROVIDER` — `replicate` (hosted TRELLIS, needs `REPLICATE_API_TOKEN`, the photo leaves the
 machine), `triposr` (local clone at `TRIPOSR_DIR`, minutes per model on CPU) or `none`. `normalize_glb`
-makes every model stand 1 m tall on its origin; files live in `plant_models/<id>/` and are served at
+makes every model stand 1 m tall on its origin and draws its materials from both sides. **Hidden sides**: the provider
+guesses what the photo doesn't show — TRELLIS turns the photographed side toward +z and gave an island open cubbies
+where its back is. For cabinet-like furniture (`model_backs.needs_back`: islands, counters, cabinets, dressers,
+appliances, fireplaces…) from a provider whose `faces_photo` is true, `model_backs.close_back` looks at the model from
+-z, finds what is recessed behind the back's outermost surface or open through it, and covers it with a flat
+double-sided panel (geometry `closed_back`, a small texture so recolouring reaches it) in the colour of the sides near
+the back. Chairs, tables and sofas keep their open frames. `refinish` / `scripts/refinish_models.py` updates older
+models (and `original.glb`); files live in `plant_models/<id>/` and are served at
 `/plant_models/...` (outside `/api/v1`). Jobs only run in this process, so a restart marks pending ones
 failed (Retry). `build_exterior` swaps a landscape item for a ready model when its name matches
 (`_plant_model`, by `name_key`, or `model_id`) and lists it in `exterior.models` (`scale` = height in m);
