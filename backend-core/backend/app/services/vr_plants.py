@@ -44,10 +44,12 @@ class Species:
 
 
 def _tree(h, w, leaf, flower=None, style=None, shape="round", bark="#6b4a2b"):
+    """A tree species ``h`` × ``w`` m with ``leaf`` (and ``flower``) colours, crown ``shape`` and ``bark``."""
     return Species("tree", h, w, leaf, flower, style, shape, bark, "tree")
 
 
 def _shrub(h, w, leaf, flower=None, style=None, shape="dense"):
+    """A shrub species ``h`` × ``w`` m with ``leaf`` (and ``flower``) colours and ``shape``."""
     return Species("shrub", h, w, leaf, flower, style, shape)
 
 
@@ -161,6 +163,7 @@ _DEFAULT_BY_TYPE = {"tree": "shade tree", "pine": "pine", "palm": "palm", "shrub
 
 
 def _singular(word: str) -> str:
+    """``word`` without a plural ending (roses → rose, lilies → lily)."""
     if len(word) <= 3:
         return word
     if word.endswith("ies"):
@@ -181,6 +184,7 @@ def name_key(text: Any) -> str:
 
 @lru_cache(maxsize=1)
 def _lookup() -> list[tuple[str, str]]:
+    """Every species name and alias as ``(key, species)``, longest first, for matching words."""
     names = {name_key(name): name for name in SPECIES}
     names.update({name_key(alias): target for alias, target in _ALIASES.items()})
     return sorted(names.items(), key=lambda kv: -len(kv[0]))
@@ -196,6 +200,7 @@ def find_species(text: Any) -> str | None:
 
 
 def _color_word(text: Any, named: dict[str, str]) -> str | None:
+    """The colour a flower or ``named`` colour word in ``text`` means (the longest found), or None."""
     words = name_key(text)
     colors = {**named, **FLOWER_COLORS}
     for name in sorted(colors, key=len, reverse=True):
@@ -231,6 +236,7 @@ def resolve(item: dict, named_colors: dict[str, str]) -> tuple[str, str, str | N
 # --- Colors ------------------------------------------------------------------------
 
 def _shade(hex_color: str, factor: float) -> str:
+    """``hex_color`` with each channel times ``factor`` (darker below 1, lighter above)."""
     h = hex_color.lstrip("#")
     parts = [min(255, max(0, round(int(h[i:i + 2], 16) * factor))) for i in (0, 2, 4)]
     return "#" + "".join(f"{p:02x}" for p in parts)
@@ -242,6 +248,7 @@ def _shades(hex_color: str, factors=(0.72, 0.88, 1.04)) -> list[str]:
 
 
 def _rgb(hex_color: str) -> dict:
+    """``hex_color`` as ``{r, g, b}`` from 0 to 1."""
     h = hex_color.lstrip("#")
     return {k: round(int(h[i:i + 2], 16) / 255, 3) for k, i in (("r", 0), ("g", 2), ("b", 4))}
 
@@ -252,20 +259,25 @@ class PlantMesh:
     """Triangles grouped by color."""
 
     def __init__(self):
+        """An empty mesh: colour → triangle corners."""
         self.groups: dict[str, list[Vec]] = {}
 
     def tri(self, color: str, a: Vec, b: Vec, c: Vec):
+        """Add triangle ``a``, ``b``, ``c`` in ``color``."""
         self.groups.setdefault(color, []).extend((a, b, c))
 
     def quad(self, color: str, a: Vec, b: Vec, c: Vec, d: Vec):
+        """Add quad ``a``–``d`` (two triangles) in ``color``."""
         self.tri(color, a, b, c)
         self.tri(color, a, c, d)
 
     @property
     def triangles(self) -> int:
+        """How many triangles the mesh has."""
         return sum(len(p) for p in self.groups.values()) // 3
 
     def _points(self):
+        """Every corner of every triangle."""
         return (p for pts in self.groups.values() for p in pts)
 
     def normalize(self):
@@ -285,6 +297,7 @@ class PlantMesh:
         return self
 
     def out(self, digits: int = 3) -> dict:
+        """The mesh as the geometry carries it: ``{groups: [{color, positions}]}``, rounded to ``digits``."""
         return {
             "groups": [
                 {"color": _rgb(color), "positions": [round(v, digits) for p in pts for v in p]}
@@ -294,22 +307,27 @@ class PlantMesh:
 
 
 def _add(a: Vec, b: Vec) -> Vec:
+    """``a`` + ``b``."""
     return a[0] + b[0], a[1] + b[1], a[2] + b[2]
 
 
 def _sub(a: Vec, b: Vec) -> Vec:
+    """``a`` − ``b``."""
     return a[0] - b[0], a[1] - b[1], a[2] - b[2]
 
 
 def _mul(a: Vec, s: float) -> Vec:
+    """``a`` × ``s``."""
     return a[0] * s, a[1] * s, a[2] * s
 
 
 def _cross(a: Vec, b: Vec) -> Vec:
+    """``a`` × ``b``."""
     return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
 
 
 def _unit(a: Vec) -> Vec:
+    """``a`` scaled to length 1 (straight up for a zero vector)."""
     n = math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2)
     return (0.0, 1.0, 0.0) if n < 1e-9 else (a[0] / n, a[1] / n, a[2] / n)
 
@@ -329,6 +347,7 @@ def _direction(yaw: float, pitch: float) -> Vec:
 
 @lru_cache(maxsize=4)
 def _icosphere(subdiv: int) -> tuple[tuple[Vec, ...], tuple[tuple[int, int, int], ...]]:
+    """A unit sphere: an icosahedron subdivided ``subdiv`` times, as ``(vertices, triangles)``."""
     t = (1 + math.sqrt(5)) / 2
     verts = [_unit(v) for v in (
         (-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t),
@@ -343,6 +362,7 @@ def _icosphere(subdiv: int) -> tuple[tuple[Vec, ...], tuple[tuple[int, int, int]
         cache: dict[tuple[int, int], int] = {}
 
         def mid(i: int, j: int) -> int:
+            """The index of the (new or cached) vertex halfway between ``i`` and ``j``, on the sphere."""
             key = (min(i, j), max(i, j))
             if key not in cache:
                 cache[key] = len(verts)
@@ -463,6 +483,7 @@ def flower(mesh: PlantMesh, rng: random.Random, style: str, at: Vec, normal: Vec
     up = _unit(normal)
 
     def ring_point(ang: float, r: float, rise: float) -> Vec:
+        """The point at angle ``ang``, radius ``r`` round the flower's centre, ``rise`` along its axis."""
         off = _add(_mul(u, math.cos(ang) * r), _mul(v, math.sin(ang) * r))
         return _add(_add(at, off), _mul(up, rise))
 
@@ -543,6 +564,7 @@ def _surface_point(rng: random.Random, center: Vec, radius: Vec, min_up: float =
 
 def _flowers_on(mesh: PlantMesh, rng: random.Random, clumps: list[tuple[Vec, Vec]], sp: Species,
                 flower_color: str, count: int, size: float, min_up: float = -0.1):
+    """Scatter ``count`` flowers of ``size`` in ``flower_color`` over ``clumps`` (centre, radius), only on their upper side (``min_up``)."""
     shades = _shades(flower_color, (0.82, 0.95, 1.08))
     center = _shade(flower_color, 0.7) if sp.style != "daisy" else "#e8b923"
     for _ in range(count):
@@ -555,6 +577,7 @@ def _flowers_on(mesh: PlantMesh, rng: random.Random, clumps: list[tuple[Vec, Vec
 # Each builds one plant about 1 unit tall; PlantMesh.normalize fits it to the unit box.
 
 def _tree_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A broadleaf tree: trunk and leaf clumps by ``sp.shape`` (round, spreading, weeping, clump), with blossom or fruit."""
     shades = _shades(leaf_color)
     bark = sp.bark
     shape = sp.shape
@@ -615,6 +638,7 @@ def _tree_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str
 
 
 def _conifer_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A conifer: stacked cones, or a column of foliage."""
     shades = _shades(leaf_color, (0.68, 0.86, 1.02))
     if sp.shape == "columnar":
         tube(mesh, sp.bark, (0, 0, 0), (0, 0.12, 0), 0.06, 0.05, 5)
@@ -637,6 +661,7 @@ def _conifer_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: 
 
 
 def _palm_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A palm (or sago): trunk and a crown of fronds."""
     shades = _shades(leaf_color)
     if sp.shape == "sago":
         tube(mesh, sp.bark, (0, 0, 0), (0, 0.25, 0), 0.12, 0.1, 7, cap=True)
@@ -664,6 +689,7 @@ def _palm_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str
 
 
 def _shrub_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A shrub: a dense mound of leaf clumps (or an airy one), with flowers."""
     shades = _shades(leaf_color)
     airy = sp.shape == "airy"
     clumps: list[tuple[Vec, Vec]] = []
@@ -690,6 +716,7 @@ def _shrub_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: st
 
 
 def _grass_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """Ornamental grass (or lavender): a fountain of blades, lavender with flower spikes."""
     shades = _shades(leaf_color, (0.75, 0.92, 1.08))
     lavender = sp.shape == "lavender"
     blades = 26 if lavender else 34
@@ -713,6 +740,7 @@ def _grass_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: st
 
 
 def _rosette_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A rosette (agave, or a yucca on a trunk): stiff leaves from the centre."""
     shades = _shades(leaf_color, (0.8, 0.95, 1.1))
     yucca = sp.shape == "yucca"
     base = (0, 0.35, 0) if yucca else (0, 0, 0)
@@ -728,6 +756,7 @@ def _rosette_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: 
 
 
 def _foliage_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A leafy perennial (hosta, or a fern): broad leaves or fronds from the ground."""
     shades = _shades(leaf_color, (0.78, 0.95, 1.1))
     fern = sp.shape == "fern"
     count = 11 if fern else 13
@@ -741,6 +770,7 @@ def _foliage_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: 
 
 
 def _cactus_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A cactus: a barrel, or a column with arms, with flowers."""
     shades = _shades(leaf_color, (0.8, 0.95, 1.08))
     if sp.shape == "barrel":
         blob(mesh, rng, (0, 0.45, 0), (0.45, 0.45, 0.45), shades, subdiv=1, bump=0.04, flatten=0.9)
@@ -761,6 +791,7 @@ def _cactus_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: s
 
 
 def _perennial_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A flowering perennial: stems with flowers (sunflowers tall and few)."""
     shades = _shades(leaf_color)
     colors = [flower_color] if flower_color else list(MIXED_FLOWERS)
     if sp.style == "sunflower":
@@ -793,6 +824,7 @@ def _perennial_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color
 
 
 def _rock_form(mesh: PlantMesh, rng: random.Random, sp: Species, leaf_color: str, flower_color: str | None):
+    """A boulder: a lumpy, mottled stone."""
     shades = _shades(leaf_color, (0.75, 0.9, 1.05))
     blob(mesh, rng, (0, 0.4, 0), (0.5, 0.45, 0.42), shades, subdiv=1, bump=0.28, flatten=0.55, mottle=0.4)
 
@@ -845,12 +877,14 @@ class Yard:
     HEDGE_STEP = 0.9  # metres between the bushes a hedge is made of
 
     def __init__(self, named_colors: dict[str, str]):
+        """An empty yard; ``named_colors`` are the colour words plan items may use."""
         self.named = named_colors
         self.meshes: dict[str, dict] = {}
         self.plants: list[dict] = []
         self.triangles = 0
 
     def _mesh_id(self, species: str, variant: int, leaf: str, flower: str | None) -> str:
+        """The key of the shared mesh for ``species`` variant ``variant`` in these colours, building it the first time."""
         key = f"{species.replace(' ', '_')}-{variant}-{leaf.lstrip('#')}" + (f"-{flower.lstrip('#')}" if flower else "")
         if key not in self.meshes:
             mesh = plant_mesh(species, variant, leaf, flower)
@@ -859,6 +893,7 @@ class Yard:
         return key
 
     def _instance(self, mesh: str, at: Vec, size: Vec, yaw: float, plan_color: str, item: dict) -> dict:
+        """Place ``mesh`` at ``at``, sized ``size``, turned ``yaw``, and return the instance (with its plan colour and item)."""
         plant = {
             "mesh": mesh,
             "position": {"x": round(at[0], 3), "y": round(at[1], 3), "z": round(at[2], 3)},
@@ -946,4 +981,5 @@ class Yard:
         self.plants.append(plant)
 
     def out(self) -> dict:
+        """``{plant_meshes, plants}`` as the geometry carries them."""
         return {"plant_meshes": self.meshes, "plants": self.plants}

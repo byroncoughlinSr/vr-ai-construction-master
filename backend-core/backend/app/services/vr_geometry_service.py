@@ -132,10 +132,12 @@ def layout_open_rects(layout: dict) -> list[dict]:
 
 
 def _is_open(node: dict) -> bool:
+    """Whether layout ``node`` is an open (outdoor) part."""
     return node.get("open") is True and not node.get("room")
 
 
 def _walk_layout(layout: dict) -> tuple[list[tuple[str, dict]], list[dict]]:
+    """Room rectangles and open areas (metres) of a split tree or rectangle layout; raises LayoutError."""
     if not isinstance(layout, dict):
         raise LayoutError("layout is not an object")
     if is_rect_layout(layout):
@@ -152,6 +154,7 @@ def _walk_layout(layout: dict) -> tuple[list[tuple[str, dict]], list[dict]]:
     open_out: list[dict] = []
 
     def walk(node: dict, rect: dict, depth: int):
+        """Split ``node`` over ``rect`` (``depth`` deep), collecting rooms and open parts."""
         if depth > 8:
             raise LayoutError("layout nested too deeply")
         if not isinstance(node, dict):
@@ -340,6 +343,7 @@ def uncovered_rects(rects: list[dict]) -> list[dict]:
     zs = sorted({v for r in rects for v in (r["z0"], r["z1"])})
 
     def covered(x: float, z: float) -> bool:
+        """Whether the point (``x``, ``z``) is inside a room."""
         return any(r["x0"] < x < r["x1"] and r["z0"] < z < r["z1"] for r in rects)
 
     merged: list[dict] = []
@@ -375,6 +379,7 @@ def _rect_layout(layout: dict) -> tuple[list[tuple[str, dict]], list[dict]]:
         raise LayoutError(f"{a} and {b} overlap by {dx:.1f} x {dz:.1f} ft")
 
     def metres(r: dict) -> dict:
+        """Rectangle ``r`` (feet) in metres."""
         return {k: r[k] * FT_TO_M for k in ("x0", "x1", "z0", "z1")}
 
     placed = [(e["room"], metres(e)) for e in entries]
@@ -438,6 +443,7 @@ CLEAN_WALL_MIN = round(6.0 * FT_TO_M, 3)  # shorter walls don't count as room fo
 
 
 def _room_rect(x_center: float, z_center: float, length: float, width: float) -> dict:
+    """The rectangle of a room centred at ``x_center``, ``z_center``, ``length`` × ``width``."""
     return {
         "x0": x_center - length / 2, "x1": x_center + length / 2,
         "z0": z_center - width / 2, "z1": z_center + width / 2,
@@ -469,10 +475,12 @@ def find_shared_walls(rects: list[dict]) -> dict:
 
 
 def _fits(lo: float, hi: float, opening_w: float, margin: float = EDGE_MARGIN) -> bool:
+    """Whether an opening ``opening_w`` wide fits between ``lo`` and ``hi`` with ``margin`` at each end."""
     return hi - lo >= opening_w + 2 * margin
 
 
 def _normalize(name: str) -> str:
+    """``name`` in lower case with single spaces."""
     return " ".join(str(name).lower().split())
 
 
@@ -489,6 +497,7 @@ def _resolve_room(name: str, names: list[str]) -> int | None:
 
 
 def _name_list(value: Any) -> list:
+    """``value`` as a list of names (one name, a list, or nothing)."""
     return [value] if isinstance(value, str) else list(value or []) if isinstance(value, list) else []
 
 
@@ -581,6 +590,7 @@ def plan_connections(
         return pairs
 
     def reachable() -> set[int]:
+        """The rooms reachable from the entry through the doors and open walls so far."""
         seen, stack = {0}, [0]
         while stack:
             cur = stack.pop()
@@ -689,12 +699,14 @@ def exterior_intervals(side: tuple, shared: dict) -> list[tuple[float, float]]:
 
 
 def _point(axis: str, line: float, along: float, y: float = 0.0) -> dict:
+    """A geometry point at ``along`` on the wall at ``line`` (``axis`` it runs along), height ``y``."""
     if axis == "x":
         return {"x": round(along, 4), "y": round(y, 4), "z": round(line, 4)}
     return {"x": round(line, 4), "y": round(y, 4), "z": round(along, 4)}
 
 
 def _opening_on(side: tuple, openings: list[dict]) -> list[dict]:
+    """The openings in wall ``side``."""
     axis, line, _, _ = side
     return [o for o in openings if o["axis"] == axis and abs(o["line"] - line) < _EPS]
 
@@ -717,6 +729,7 @@ def generate_walls(rect: dict, height: float, openings: list[dict]) -> list:
             lo, hi = lo - wt, hi + wt
 
         def piece(a: float, b: float, y0: float, y1: float):
+            """Add the wall piece from ``a`` to ``b`` along it, ``y0`` to ``y1`` high, if it has any size."""
             if b - a > _EPS and y1 - y0 > _EPS:
                 pieces.append({
                     "start": _point(axis, line, a, y0),
@@ -754,6 +767,7 @@ def _segment_wall(
     pieces = []
 
     def piece(t0: float, t1: float, y0: float, y1: float):
+        """Add the wall piece from ``t0`` to ``t1`` along it, ``y0`` to ``y1`` high, if it has any size."""
         if t1 - t0 > _EPS and y1 - y0 > _EPS:
             pieces.append({
                 "start": {"x": round(a[0] + ux * t0, 4), "y": round(y0, 4), "z": round(a[1] + uz * t0, 4)},
@@ -872,6 +886,7 @@ def build_bay(
             style, inset = "box", 0.0
 
     def pt(along: float, out: float) -> tuple[float, float]:
+        """The plan point ``along`` the wall and ``out`` from it."""
         p = _point(axis, line + n * out, along)
         return (p["x"], p["z"])
 
@@ -940,6 +955,7 @@ _SIDE_ALIASES = {"street": "front", "rear": "back", "backyard": "back", "east": 
 
 
 def _door_style(raw: Any) -> str:
+    """A door style from words: sliding_glass, french or hinged."""
     text = str(raw or "").strip().lower().replace("-", " ").replace("_", " ")
     if any(k in text for k in ("slid", "slider", "glass", "patio")):
         return "sliding_glass"
@@ -1087,6 +1103,7 @@ def _clean_name(name: Any) -> str:
 
 
 def _overlap_area(a: dict, b: dict) -> float:
+    """The area two rectangles share."""
     return max(0.0, min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])) * max(0.0, min(a["z1"], b["z1"]) - max(a["z0"], b["z0"]))
 
 
@@ -1188,7 +1205,6 @@ def _build_storey(
     plant_models: list[dict] | None = None,
     furniture: dict | None = None,
     furniture_models: list[dict] | None = None,
-    kitchen_styles: list[dict] | None = None,
     room_styles: list[dict] | None = None,
     level: int = 0,
     rise: float | None = None,
@@ -1278,6 +1294,7 @@ def _build_storey(
         axis: str, line: float, center: float, room_ids: list[int], door_type: str,
         width: float = DOOR_W, **extra: Any,
     ):
+        """Cut a door ``width`` wide centred at ``center`` in the wall at ``line`` between ``room_ids``."""
         openings.append({
             "axis": axis, "line": line,
             "lo": center - width / 2, "hi": center + width / 2,
@@ -1537,9 +1554,8 @@ def _build_storey(
     furniture_out, furniture_notes = build_furniture(
         furniture_spec(furniture),
         [{"id": r["id"], "name": r["name"], "bounds": r["bounds"]} for r in rooms_out],
-        openings, furniture_models, kitchen_styles,
+        openings, furniture_models, room_styles,
         blocked=[st["footprint"] for st in stairs + holes],
-        room_styles=room_styles,
     )
     notes += furniture_notes
     if stairs or holes:
@@ -1633,6 +1649,7 @@ def _lift(geometry: dict, dy: float, room_off: int, door_off: int, window_off: i
     """Move a storey's geometry up ``dy`` metres and renumber its rooms, doors and
     windows after the storeys below (in place)."""
     def up(point: dict):
+        """Raise ``point`` by the storeys below."""
         point["y"] = round(point.get("y", 0) + dy, 4)
 
     rid = lambda i: i + room_off  # noqa: E731
@@ -1683,6 +1700,7 @@ def _build_levels(rooms_ft: list[dict], layout: dict, levels: dict[int, dict], *
     names = {n: [_clean_name(i.get("room") or i.get("name")) for i in lay["rects"]] for n, lay in levels.items()}
 
     def height_ft(name: str) -> float:
+        """Room ``name``'s height in feet (9 when not given)."""
         return _feet(((by_name.get(_normalize(name)) or {}).get("dimensions") or {}).get("height"), 9.0)
 
     # A storey with another above it is as tall as its tallest room, every room of it.

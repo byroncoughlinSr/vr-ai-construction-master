@@ -15,9 +15,9 @@ from ...schemas.project import (
     ProjectListResponse, ProjectStats
 )
 from ...services import get_image_service
-from ...services import floor_plan_service, kitchen_style_service, plant_model_service, room_style_service
+from ...services import floor_plan_service, plant_model_service, room_style_service
 from ...services.vr_furniture import (
-    furniture_spec, merge_furniture, with_named_room_style, with_named_style, with_style_items,
+    clean_furniture_change, furniture_spec, merge_furniture, with_named_room_style, with_style_items,
 )
 from ...services.vr_paint import apply_paint
 from ...services.floor_plan_service import FloorPlanError
@@ -181,6 +181,7 @@ def _project_files(db: Session, project: Project) -> list[Path]:
     ``generated_images``) and its documents (in ``uploads``). An image another
     project also links is left alone."""
     def inside(path: Path, directory: str) -> bool:
+        """Whether ``path`` is inside ``directory``."""
         return path.resolve().is_relative_to(Path(directory).resolve())
 
     urls = {plan.image_url for plan in project.floor_plans} | {g.result_url for g in project.ai_generations}
@@ -379,6 +380,7 @@ class FloorPlanImageLink(BaseModel):
 
 
 def _get_project(db: Session, project_id: int) -> Project:
+    """Project ``project_id``; 404 when there is none."""
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -386,6 +388,7 @@ def _get_project(db: Session, project_id: int) -> Project:
 
 
 def _current_plan(db: Session, project_id: int) -> FloorPlan:
+    """The project's current floor plan; 404 when the project or its plan is missing."""
     _get_project(db, project_id)
     plan = floor_plan_service.current_floor_plan(db, project_id)
     if not plan:
@@ -394,6 +397,7 @@ def _current_plan(db: Session, project_id: int) -> FloorPlan:
 
 
 def _new_version_response(db: Session, plan: FloorPlan) -> dict:
+    """The answer to a floor-plan change: the plan and the geometry built from it."""
     return {
         "success": True,
         "floor_plan": floor_plan_service.serialize(plan),
@@ -470,7 +474,6 @@ class RoomFurnitureEdit(BaseModel):
     room: str = Field(..., description="The room's name")
     items: Optional[list[dict]] = Field(None, description="The room's pieces (vr_furniture items); left out: unchanged")
     style: Optional[str] = Field(None, description="A saved room style's name; \"\" takes it off")
-    kitchen_style: Optional[str] = Field(None, description="A saved kitchen style's name; \"\" takes it off")
     reset: bool = Field(False, description="Give the room back to automatic furnishing")
 
 
@@ -497,7 +500,6 @@ def edit_room_furniture(project_id: int, edit: RoomFurnitureEdit, db: Session = 
         floor_plan_service.set_room_furniture(
             db, plan, edit.room, edit.items,
             style=edit.style if "style" in given else ...,
-            kitchen_style=edit.kitchen_style if "kitchen_style" in given else ...,
             reset=edit.reset,
         )
     except FloorPlanError as e:
@@ -529,7 +531,6 @@ async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db:
                 current,
                 plant_models=[m["name"] for m in plant_model_service.ready_models(db, "plant")],
                 furniture_models=[m["name"] for m in plant_model_service.ready_models(db, "furniture")],
-                kitchen_styles=[s.name for s in kitchen_style_service.list_styles(db)],
                 room_styles=room_styles,
             ),
         )
@@ -543,16 +544,14 @@ async def refine_floor_plan(project_id: int, refine: FloorPlanRefineRequest, db:
     furniture = revised.get("furniture", structure.get("furniture"))
     paint = revised.get("paint")
     if furniture is not None:
-        furniture = with_named_style(furniture, refine.instruction, [s.name for s in kitchen_style_service.list_styles(db)])
-    # "Make the family room Cozy cabin": the style goes on that room even when the AI left it out.
+        furniture = clean_furniture_change(furniture, refine.instruction)
     furniture = with_named_room_style(
         furniture, refine.instruction, room_styles,
         [str(r.get("name")) for r in current.rooms or [] if isinstance(r, dict) and r.get("name")],
     )
-    # A style newly put on a room brings the items its designer picked (those the room lacks).
     furniture = with_style_items(
         furniture, current.furniture, [r for r in current.rooms or [] if isinstance(r, dict)],
-        kitchen_style_service.ready_styles(db), room_style_service.ready_styles(db),
+        room_style_service.ready_styles(db),
     )
     scope = str(revised.get("scope") or "").strip().lower()
     if scope not in ("exterior", "furniture", "paint", "floor_plan", "both"):

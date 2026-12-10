@@ -32,4 +32,5 @@ class PunchItem(Base):
     project = relationship("Project", back_populates="punch_items")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<PunchItem(id={self.id}, project={self.project_id}, number={self.number}, status='{self.status}')>"

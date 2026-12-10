@@ -11,6 +11,7 @@ from app.services.floor_plan_service import geometry_for_project
 
 
 def main() -> None:
+    """Migrate the database, add the example house and print its project and rooms."""
     run_migrations()
     with SessionLocal() as db:
         project = seed_example(db)

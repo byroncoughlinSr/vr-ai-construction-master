@@ -49,4 +49,5 @@ class FloorPlan(Base):
         return {"layout": self.layout, "rooms": self.rooms or [], "exterior": self.exterior, "furniture": self.furniture}
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<FloorPlan(project_id={self.project_id}, version={self.version}, name='{self.name}')>"

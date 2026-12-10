@@ -18,6 +18,7 @@ router = APIRouter()
 
 
 def _commit(db: Session) -> None:
+    """Commit ``db``; on failure roll back and answer 400."""
     try:
         db.commit()
     except Exception as e:
@@ -26,11 +27,13 @@ def _commit(db: Session) -> None:
 
 
 def _check_project(db: Session, project_id: Optional[int]) -> None:
+    """404 unless project ``project_id`` exists (None passes)."""
     if project_id is not None and db.get(Project, project_id) is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
 
 def _get(db: Session, model, item_id: int, what: str):
+    """Row ``item_id`` of ``model``; 404 naming it ``what``."""
     item = db.get(model, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail=f"{what} not found")
@@ -62,6 +65,7 @@ class CrewUpdate(BaseModel):
 
 
 def _crew_fields(data: dict) -> dict:
+    """The API's crew ``data`` with ``project_id`` as the model's ``current_project_id``."""
     if "project_id" in data:
         data["current_project_id"] = data.pop("project_id")
     return data
@@ -78,6 +82,7 @@ def list_crew(project_id: Optional[int] = Query(None), db: Session = Depends(get
 
 @router.post("/crew", status_code=201)
 def create_crew(body: CrewMember, db: Session = Depends(get_db)):
+    """Add a crew member."""
     _check_project(db, body.project_id)
     member = LaborResource(**_crew_fields(body.model_dump()))
     db.add(member)
@@ -87,6 +92,7 @@ def create_crew(body: CrewMember, db: Session = Depends(get_db)):
 
 @router.patch("/crew/{member_id}")
 def update_crew(member_id: int, body: CrewUpdate, db: Session = Depends(get_db)):
+    """Change a crew member."""
     member = _get(db, LaborResource, member_id, "Crew member")
     data = body.model_dump(exclude_unset=True)
     _check_project(db, data.get("project_id"))
@@ -99,6 +105,7 @@ def update_crew(member_id: int, body: CrewUpdate, db: Session = Depends(get_db))
 
 @router.delete("/crew/{member_id}")
 def delete_crew(member_id: int, db: Session = Depends(get_db)):
+    """Delete a crew member."""
     db.delete(_get(db, LaborResource, member_id, "Crew member"))
     _commit(db)
     return {"deleted": member_id}
@@ -145,6 +152,7 @@ EQUIPMENT_COLUMNS = {
 
 
 def _equipment_fields(data: dict) -> dict:
+    """The API's equipment ``data`` as model columns (a maintenance date at midnight)."""
     fields = {EQUIPMENT_COLUMNS.get(k, k): v for k, v in data.items()}
     day = fields.get("next_maintenance_date")
     if isinstance(day, date) and not isinstance(day, datetime):
@@ -153,12 +161,14 @@ def _equipment_fields(data: dict) -> dict:
 
 
 def _check_status(status: Optional[str]) -> None:
+    """422 unless ``status`` is None or an equipment status."""
     if status is not None and status not in controls.EQUIPMENT_STATUSES:
         raise HTTPException(status_code=422, detail=f"Unknown equipment status '{status}'")
 
 
 @router.get("/equipment")
 def list_equipment(project_id: Optional[int] = Query(None), db: Session = Depends(get_db)):
+    """Every piece of equipment, or only one project's."""
     query = db.query(Equipment)
     if project_id is not None:
         query = query.filter(Equipment.assigned_to_project_id == project_id)
@@ -167,6 +177,7 @@ def list_equipment(project_id: Optional[int] = Query(None), db: Session = Depend
 
 @router.post("/equipment", status_code=201)
 def create_equipment(body: EquipmentCreate, db: Session = Depends(get_db)):
+    """Add equipment."""
     _check_status(body.status)
     _check_project(db, body.project_id)
     item = Equipment(**_equipment_fields(body.model_dump()))
@@ -177,6 +188,7 @@ def create_equipment(body: EquipmentCreate, db: Session = Depends(get_db)):
 
 @router.patch("/equipment/{item_id}")
 def update_equipment(item_id: int, body: EquipmentUpdate, db: Session = Depends(get_db)):
+    """Change equipment."""
     item = _get(db, Equipment, item_id, "Equipment")
     data = body.model_dump(exclude_unset=True)
     _check_status(data.get("status"))
@@ -190,6 +202,7 @@ def update_equipment(item_id: int, body: EquipmentUpdate, db: Session = Depends(
 
 @router.delete("/equipment/{item_id}")
 def delete_equipment(item_id: int, db: Session = Depends(get_db)):
+    """Delete equipment."""
     db.delete(_get(db, Equipment, item_id, "Equipment"))
     _commit(db)
     return {"deleted": item_id}

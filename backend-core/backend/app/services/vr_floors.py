@@ -67,6 +67,7 @@ def floor_finish(material: Any) -> dict:
 
 
 def _quad(m: PlantMesh, color: str, x0: float, x1: float, z0: float, z1: float, y: float):
+    """Add an upward-facing rectangle ``x0``–``x1`` × ``z0``–``z1`` at height ``y`` in ``color`` to ``m``."""
     m.quad(color, (x0, y, z0), (x0, y, z1), (x1, y, z1), (x1, y, z0))  # facing up, as box() tops
 
 

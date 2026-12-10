@@ -1,8 +1,4 @@
-"""Saved looks for living, family and dining rooms, bedrooms, offices and bathrooms
-(room_style_service.py), under /room-styles.
-
-A room the plan's furniture gives one (``furniture["styles"]``) is drawn in it, in any house.
-"""
+"""Saved room styles (``room_style_service``), under ``/room-styles``."""
 
 from typing import Any, Optional
 
@@ -21,12 +17,12 @@ router = APIRouter()
 class StyleIn(BaseModel):
     name: Optional[str] = Field(None, description="What plans call it: \"Coastal living room\"")
     room_type: Optional[str] = Field(None, description=" | ".join(rs.ROOM_TYPES))
-    style: dict[str, Any] = Field(default_factory=dict, description="upholstery, accent, wood, rug, bedding, vanity, "
-                                  "wall_color, accent_wall_color, accent_wall_side, ceiling_color, "
-                                  "items [{type, model_id, count}] (models {piece type: id} still accepted)")
+    style: dict[str, Any] = Field(default_factory=dict, description="The room type's fields (GET /room-styles "
+                                  "lists them) and items [{type, model_id, count}]")
 
 
 def _get(db: Session, style_id: int) -> RoomStyle:
+    """The style with ``style_id``; raises a 404 when there is none."""
     row = db.get(RoomStyle, style_id)
     if row is None:
         raise HTTPException(status_code=404, detail="room style not found")
@@ -35,19 +31,13 @@ def _get(db: Session, style_id: int) -> RoomStyle:
 
 @router.get("")
 def list_styles(db: Session = Depends(get_db)):
-    return {
-        "styles": [rs.as_dict(s) for s in rs.list_styles(db)],
-        "room_types": list(rs.ROOM_TYPES),
-        "colors": {k: list(v) for k, v in rs.COLOR_FIELDS.items()},
-        "model_pieces": {k: list(v) for k, v in rs.MODEL_PIECES.items()},
-        "item_choices": {k: rs.item_choices(k) for k in rs.ROOM_TYPES},
-        "sides": list(rs.SIDES),
-        "defaults": {k: rs.default_style(k) for k in rs.ROOM_TYPES},
-    }
+    """Every saved style, and the schema the dashboard's editor is built from."""
+    return {"styles": [rs.as_dict(s) for s in rs.list_styles(db)], **rs.schema()}
 
 
 @router.post("", status_code=201)
 def create_style(body: StyleIn, db: Session = Depends(get_db)):
+    """Save a new style; returns it, or a 422 when it can't be saved."""
     if not body.room_type:
         raise HTTPException(status_code=422, detail=f"a room style is for one of: {', '.join(rs.ROOM_TYPES)}")
     try:
@@ -58,6 +48,7 @@ def create_style(body: StyleIn, db: Session = Depends(get_db)):
 
 @router.put("/{style_id}")
 def update_style(style_id: int, body: StyleIn, db: Session = Depends(get_db)):
+    """Change a style's name, type or fields; returns it, or a 404 / 422."""
     row = _get(db, style_id)
     try:
         return rs.as_dict(rs.update(db, row, body.name, body.room_type, body.style))
@@ -67,6 +58,7 @@ def update_style(style_id: int, body: StyleIn, db: Session = Depends(get_db)):
 
 @router.delete("/{style_id}")
 def delete_style(style_id: int, db: Session = Depends(get_db)):
+    """Delete a style; returns ``{"deleted": id}``, or a 404."""
     db.delete(_get(db, style_id))
     db.commit()
     return {"deleted": style_id}

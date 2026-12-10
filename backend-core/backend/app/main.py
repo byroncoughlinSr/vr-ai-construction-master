@@ -30,7 +30,6 @@ from .api.v1.materials import router as materials_router
 from .api.v1.voice import router as voice_router
 from .api.v1.websocket import router as websocket_router
 from .api.v1.plants import furniture_router, router as plants_router
-from .api.v1.kitchen_styles import router as kitchen_styles_router
 from .api.v1.room_styles import router as room_styles_router
 from .api.v1.project_controls import router as project_controls_router
 from .api.v1.resources import router as resources_router
@@ -84,6 +83,7 @@ app.add_middleware(
 # Request logging middleware
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
+    """Give the request an id, log it with its status and time, and return the response with an ``X-Request-ID`` header."""
     start_time = time.time()
     request_id = str(uuid.uuid4())
 
@@ -202,12 +202,6 @@ app.include_router(
     furniture_router,
     prefix="/api/v1/furniture",
     tags=["Furniture Models"]
-)
-
-app.include_router(
-    kitchen_styles_router,
-    prefix="/api/v1/kitchen-styles",
-    tags=["Kitchen Styles"]
 )
 
 app.include_router(

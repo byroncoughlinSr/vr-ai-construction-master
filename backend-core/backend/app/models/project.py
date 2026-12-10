@@ -57,4 +57,5 @@ class Project(Base):
     equipment_assignments = relationship("EquipmentAssignment", back_populates="project", cascade="all, delete-orphan")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Project(id={self.id}, name='{self.name}', status='{self.status}')>"

@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 def _project(db: Session, project_id: int) -> Project:
+    """Project ``project_id``; 404 when there is none."""
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -37,6 +38,7 @@ def _project(db: Session, project_id: int) -> Project:
 
 
 def _owned(db: Session, model, item_id: int, project_id: int, what: str):
+    """Row ``item_id`` of ``model`` belonging to project ``project_id``; 404 (naming it ``what``) otherwise."""
     item = db.get(model, item_id)
     if item is None or item.project_id != project_id:
         raise HTTPException(status_code=404, detail=f"{what} not found")
@@ -44,6 +46,7 @@ def _owned(db: Session, model, item_id: int, project_id: int, what: str):
 
 
 def _commit(db: Session) -> None:
+    """Commit ``db``; on failure roll back and answer 400."""
     try:
         db.commit()
     except Exception as e:
@@ -53,6 +56,7 @@ def _commit(db: Session) -> None:
 
 @contextmanager
 def _pm_errors() -> Iterator[None]:
+    """Turn pm-mcp errors inside the block into HTTP errors (404, 422, 503)."""
     try:
         yield
     except NotFound as e:
@@ -179,6 +183,7 @@ def baseline(project_id: int, body: BaselineRequest, db: Session = Depends(get_d
 
 @router.post("/{project_id}/phases", status_code=201)
 def create_phase(project_id: int, body: PhaseCreate, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Add a phase to the project's plan."""
     project = _project(db, project_id)
     with _pm_errors():
         phase_id = controls.create_phase(pm, _plan(db, pm, project), body.model_dump())
@@ -189,6 +194,7 @@ def create_phase(project_id: int, body: PhaseCreate, db: Session = Depends(get_d
 @router.patch("/{project_id}/phases/{phase_id}")
 def update_phase(project_id: int, phase_id: int, body: PhaseUpdate, db: Session = Depends(get_db),
                  pm: PMClient = Depends(get_pm)):
+    """Change a phase."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -200,6 +206,7 @@ def update_phase(project_id: int, phase_id: int, body: PhaseUpdate, db: Session 
 @router.post("/{project_id}/phases/{phase_id}/tasks", status_code=201)
 def create_task(project_id: int, phase_id: int, body: TaskCreate, db: Session = Depends(get_db),
                 pm: PMClient = Depends(get_pm)):
+    """Add a task at the end of a phase."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -229,6 +236,7 @@ def update_task(project_id: int, task_id: int, body: TaskUpdate, db: Session = D
 
 @router.delete("/{project_id}/tasks/{task_id}")
 def delete_task(project_id: int, task_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Delete a task (the chain round it is reconnected)."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -278,6 +286,7 @@ def get_budget(project_id: int, db: Session = Depends(get_db), pm: PMClient = De
 
 @router.get("/{project_id}/expenses")
 def list_expenses(project_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """The project's expenses."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -288,6 +297,7 @@ def list_expenses(project_id: int, db: Session = Depends(get_db), pm: PMClient =
 
 @router.post("/{project_id}/expenses", status_code=201)
 def create_expense(project_id: int, body: ExpenseCreate, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Record an expense."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -300,6 +310,7 @@ def create_expense(project_id: int, body: ExpenseCreate, db: Session = Depends(g
 
 @router.delete("/{project_id}/expenses/{expense_id}")
 def delete_expense(project_id: int, expense_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Delete an expense."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -311,6 +322,7 @@ def delete_expense(project_id: int, expense_id: int, db: Session = Depends(get_d
 
 @router.get("/{project_id}/change-orders")
 def list_change_orders(project_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """The project's change orders."""
     project = _project(db, project_id)
     with _pm_errors():
         records = _plan(db, pm, project).of_type("change_order")
@@ -321,6 +333,7 @@ def list_change_orders(project_id: int, db: Session = Depends(get_db), pm: PMCli
 @router.post("/{project_id}/change-orders", status_code=201)
 def create_change_order(project_id: int, body: ChangeOrderCreate, db: Session = Depends(get_db),
                         pm: PMClient = Depends(get_pm)):
+    """Record a change order."""
     project = _project(db, project_id)
     with _pm_errors():
         controls.check(body.status, controls.CHANGE_ORDER_STATUSES, "change order status")
@@ -420,6 +433,7 @@ def get_compliance(project_id: int, db: Session = Depends(get_db), pm: PMClient 
 
 @router.post("/{project_id}/permits", status_code=201)
 def create_permit(project_id: int, body: PermitCreate, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Add a permit."""
     project = _project(db, project_id)
     with _pm_errors():
         controls.check(body.status, controls.PERMIT_STATUSES, "permit status")
@@ -447,6 +461,7 @@ def update_permit(project_id: int, permit_id: int, body: PermitUpdate, db: Sessi
 
 @router.delete("/{project_id}/permits/{permit_id}")
 def delete_permit(project_id: int, permit_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Delete a permit."""
     project = _project(db, project_id)
     with _pm_errors():
         _plan(db, pm, project).record(permit_id, "permit", "Permit")
@@ -455,6 +470,7 @@ def delete_permit(project_id: int, permit_id: int, db: Session = Depends(get_db)
 
 
 def _check_links(plan: Plan, permit_id: Optional[int], task_id: Optional[int]) -> None:
+    """Raise NotFound unless permit ``permit_id`` and task ``task_id`` (when given) are in ``plan``."""
     if permit_id is not None:
         plan.record(permit_id, "permit", "Permit")
     if task_id is not None:
@@ -464,6 +480,7 @@ def _check_links(plan: Plan, permit_id: Optional[int], task_id: Optional[int]) -
 @router.post("/{project_id}/inspections", status_code=201)
 def create_inspection(project_id: int, body: InspectionCreate, db: Session = Depends(get_db),
                       pm: PMClient = Depends(get_pm)):
+    """Add an inspection (optionally gating a task)."""
     project = _project(db, project_id)
     with _pm_errors():
         plan = _plan(db, pm, project)
@@ -509,6 +526,7 @@ def update_inspection(project_id: int, inspection_id: int, body: InspectionUpdat
 @router.delete("/{project_id}/inspections/{inspection_id}")
 def delete_inspection(project_id: int, inspection_id: int, db: Session = Depends(get_db),
                       pm: PMClient = Depends(get_pm)):
+    """Delete an inspection."""
     project = _project(db, project_id)
     with _pm_errors():
         _plan(db, pm, project).record(inspection_id, "inspection", "Inspection")
@@ -545,6 +563,7 @@ class PunchItemUpdate(BaseModel):
 
 
 def _check_punch_fields(db: Session, pm: PMClient, project: Project, data: dict) -> None:
+    """422 unless the punch item ``data``'s trade, priority, status and phase are known."""
     try:
         controls.check(data.get("trade"), controls.PUNCH_TRADES, "trade")
         controls.check(data.get("priority"), controls.TASK_PRIORITIES, "priority")
@@ -576,6 +595,7 @@ def get_punch_list(project_id: int, db: Session = Depends(get_db), pm: PMClient 
 @router.post("/{project_id}/punch-items", status_code=201)
 def create_punch_item(project_id: int, body: PunchItemCreate, db: Session = Depends(get_db),
                       pm: PMClient = Depends(get_pm)):
+    """Add a punch item (numbered PL-001… per project)."""
     project = _project(db, project_id)
     data = body.model_dump()
     _check_punch_fields(db, pm, project, data)
@@ -607,6 +627,7 @@ def update_punch_item(project_id: int, item_id: int, body: PunchItemUpdate, db: 
 
 @router.delete("/{project_id}/punch-items/{item_id}")
 def delete_punch_item(project_id: int, item_id: int, db: Session = Depends(get_db), pm: PMClient = Depends(get_pm)):
+    """Delete a punch item (and its pm-mcp copy, best effort)."""
     item = _owned(db, PunchItem, item_id, project_id, "Punch item")
     record_id = item.pm_record_id
     db.delete(item)

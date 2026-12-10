@@ -55,6 +55,7 @@ _lock = threading.Lock()
 
 # --------------------------------------------------------------------------- sending
 def _spool(events: list[dict]) -> None:
+    """Append ``events`` to this process's spool file, for the monitor to import later."""
     try:
         os.makedirs(SPOOL_DIR, exist_ok=True)
         with open(os.path.join(SPOOL_DIR, f"py-{os.getpid()}.jsonl"), "a", encoding="utf-8") as f:
@@ -65,6 +66,7 @@ def _spool(events: list[dict]) -> None:
 
 
 def _post(events: list[dict]) -> bool:
+    """Send ``events`` to the monitor. Returns whether it took them."""
     try:
         req = urllib.request.Request(URL, data=json.dumps(events).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})
@@ -75,6 +77,7 @@ def _post(events: list[dict]) -> bool:
 
 
 def _run() -> None:
+    """The sender thread: batch queued events and post them (spooling what fails) until told to stop."""
     while True:
         ev = _q.get()
         if ev is None:
@@ -94,6 +97,7 @@ def _run() -> None:
 
 
 def _ensure_worker() -> None:
+    """Start the sender thread if it isn't running."""
     global _worker
     with _lock:
         if _worker is None or not _worker.is_alive():
@@ -173,6 +177,7 @@ def _g(obj, *names, default=0):
 
 
 def from_openai(resp) -> dict:
+    """Token counts from an OpenAI-style response (OpenAI, Groq): input, output and cached input."""
     u = _g(resp, "usage", default=None)
     if u is None:
         return {}
@@ -188,6 +193,7 @@ def from_openai(resp) -> dict:
 
 
 def from_anthropic(msg) -> dict:
+    """Token counts from an Anthropic message: input, output, cache reads and writes."""
     u = _g(msg, "usage", default=None)
     if u is None:
         return {}
@@ -222,11 +228,13 @@ def from_gemini(resp) -> dict:
 
 
 def from_ollama(resp) -> dict:
+    """Token counts from an Ollama response."""
     return {"input_tokens": _g(resp, "prompt_eval_count") or 0, "output_tokens": _g(resp, "eval_count") or 0}
 
 
 # --------------------------------------------------------------------------- SDK patching
 def _provider_from_base_url(client, default: str) -> str:
+    """The provider an OpenAI-compatible ``client`` talks to, from its base URL, else ``default``."""
     try:
         base = str(getattr(client, "base_url", "") or "")
     except Exception:
@@ -248,11 +256,13 @@ def _provider_from_base_url(client, default: str) -> str:
 
 
 def _wrap(cls, name: str, provider_of, model_of, extract, is_async: bool) -> None:
+    """Patch method ``name`` of ``cls`` to record each call's usage (``provider_of``, ``model_of``, ``extract`` read it)."""
     orig = getattr(cls, name, None)
     if orig is None or getattr(orig, "__ai_usage__", False):
         return
 
     def note(self, args, kwargs, resp, ok):
+        """Record one finished call (``ok``: it returned ``resp``) unless it streamed or recording is suppressed."""
         try:
             if _suppress.get() or kwargs.get("stream"):
                 return
@@ -264,6 +274,7 @@ def _wrap(cls, name: str, provider_of, model_of, extract, is_async: bool) -> Non
     if is_async:
         @functools.wraps(orig)
         async def wrapper(self, *args, **kwargs):
+            """Call the patched method and record its usage."""
             try:
                 resp = await orig(self, *args, **kwargs)
             except Exception:
@@ -274,6 +285,7 @@ def _wrap(cls, name: str, provider_of, model_of, extract, is_async: bool) -> Non
     else:
         @functools.wraps(orig)
         def wrapper(self, *args, **kwargs):
+            """Call the patched method and record its usage."""
             try:
                 resp = orig(self, *args, **kwargs)
             except Exception:
@@ -286,10 +298,12 @@ def _wrap(cls, name: str, provider_of, model_of, extract, is_async: bool) -> Non
 
 
 def _kw_model(self, args, kwargs, resp):
+    """The model a call named, else the one its response names."""
     return kwargs.get("model") or _g(resp, "model", default=None) or "unknown"
 
 
 def _patch_openai_like(mod_name: str, default_provider: str) -> None:
+    """Patch the chat and responses methods of SDK ``mod_name`` (openai, groq)."""
     mod = sys.modules.get(mod_name)
     if mod is None:
         return
@@ -312,6 +326,7 @@ def _patch_openai_like(mod_name: str, default_provider: str) -> None:
 
 
 def _patch_anthropic() -> None:
+    """Patch the Anthropic SDK's messages.create."""
     try:
         m = __import__("anthropic.resources.messages", fromlist=["Messages"])
     except Exception:
@@ -322,6 +337,7 @@ def _patch_anthropic() -> None:
 
 
 def _patch_generativeai() -> None:
+    """Patch google.generativeai's GenerativeModel.generate_content."""
     gm = sys.modules.get("google.generativeai")
     cls = getattr(gm, "GenerativeModel", None) if gm else None
     if cls is None:
@@ -332,6 +348,7 @@ def _patch_generativeai() -> None:
 
 
 def _patch_genai() -> None:
+    """Patch google.genai's Models.generate_content."""
     try:
         m = __import__("google.genai.models", fromlist=["Models"])
     except Exception:
@@ -341,6 +358,7 @@ def _patch_genai() -> None:
 
 
 def _patch_ollama() -> None:
+    """Patch the Ollama client's chat and generate (sync and async)."""
     m = sys.modules.get("ollama")
     if m is None:
         return
@@ -364,6 +382,7 @@ class _PostImportHook(importlib.abc.MetaPathFinder):
     """Patches an SDK right after it is first imported, so install() costs nothing up front."""
 
     def find_spec(self, name, path, target=None):
+        """Patch SDK ``name`` right after it is imported; other modules are left to the next finder."""
         if name not in _PATCHERS:
             return None
         for finder in sys.meta_path:
@@ -374,6 +393,7 @@ class _PostImportHook(importlib.abc.MetaPathFinder):
                 loader, orig = spec.loader, spec.loader.exec_module
 
                 def exec_module(module, _orig=orig, _name=name):
+                    """Run the module, then patch it."""
                     _orig(module)
                     try:
                         _PATCHERS[_name]()

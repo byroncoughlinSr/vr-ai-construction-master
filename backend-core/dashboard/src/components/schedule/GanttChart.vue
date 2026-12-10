@@ -52,6 +52,7 @@ const props = defineProps<{ phases: SchedulePhase[]; baselined: boolean }>()
 
 const DAY = 86_400_000
 const expanded = ref(new Set<number>())
+/** Expand or collapse phase `id`. */
 const toggle = (id: number) => {
   const next = new Set(expanded.value)
   if (next.has(id)) next.delete(id)
@@ -94,6 +95,7 @@ const range = computed(() => {
   const end = Math.max(...all.map(s => s.end))
   return { start, end: Math.max(end, start + 1) }
 })
+/** How far along the chart `day` is, in percent. */
 const pct = (day: number) => ((day - range.value.start) / (range.value.end - range.value.start)) * 100
 
 const rows = computed(() => {

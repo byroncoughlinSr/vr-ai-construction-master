@@ -49,8 +49,11 @@ class MeshInstances(
     val meshCount: Int get() = groupUris.size
 
     /**
-     * Build an instance of the mesh it names (registering the mesh the first time),
-     * as an entity per color group. Returns the entities, for the caller to track.
+     * Build an instance of the mesh it names, registering the mesh the first time.
+     *
+     * @param instance ``{mesh, position, scale, yaw}``.
+     * @param meshes The map of meshes it names one of.
+     * @return An entity per color group, for the caller to track (empty for an unknown mesh).
      */
     fun buildInstance(instance: JSONObject, meshes: JSONObject): List<Entity> {
         val key = instance.optString("mesh")
@@ -72,17 +75,24 @@ class MeshInstances(
         }
     }
 
-    /** A model made from a photo: a .glb 1 m tall with its base on its origin. */
+    /**
+     * A model made from a photo: a .glb 1 m tall with its base on its origin.
+     *
+     * @param model ``{url, position, yaw, scale}``: ``scale`` is the height in metres (plants)
+     *   or ``{x, y, z}`` along the model's own axes (furniture, sized to its piece).
+     * @return The entity, or null when the model has no URL.
+     */
     fun buildModel(model: JSONObject): Entity? {
         val url = model.optString("url").takeIf { it.isNotEmpty() } ?: return null
         val full = if (url.startsWith("http")) url else BuildConfig.SERVER_URL + url
         val position = vector(model.getJSONObject("position"), SCALE)
-        val size = model.optDouble("scale", 1.0).toFloat() * SCALE
+        val scale = model.optJSONObject("scale")?.let { vector(it, SCALE) }
+            ?: (model.optDouble("scale", 1.0).toFloat() * SCALE).let { Vector3(it, it, it) }
         Log.i(TAG, "🌹 Photo model '${model.optString("name")}' from $full")
         return Entity.create().apply {
             setComponent(Mesh(mesh = full.toUri()))
             setComponent(Transform(Pose(t = position, q = yawAlong(model.optDouble("yaw", 0.0).toFloat()))))
-            setComponent(Scale(Vector3(size, size, size)))
+            setComponent(Scale(scale))
             setComponent(Visible(true))
         }
     }
@@ -94,6 +104,7 @@ class MeshInstances(
         return Vector3(lo.x * s.x, lo.y * s.y, lo.z * s.z) to Vector3(hi.x * s.x, hi.y * s.y, hi.z * s.z)
     }
 
+    /** Unregister every mesh creator (the entities are the callers' to destroy). */
     fun clear() {
         meshUris.forEach { activity.unregisterMeshCreator(it) }
         meshUris.clear()
@@ -167,6 +178,7 @@ class MeshInstances(
         return uris
     }
 
+    /** An opaque colour from ``{r, g, b}`` (0–1). */
     private fun color(json: JSONObject) = Color4(
         json.optDouble("r", 0.8).toFloat(),
         json.optDouble("g", 0.8).toFloat(),
@@ -174,6 +186,7 @@ class MeshInstances(
         1.0f,
     )
 
+    /** ``{x, y, z}`` times [scale]. */
     private fun vector(json: JSONObject, scale: Float) = Vector3(
         json.optDouble("x", 0.0).toFloat() * scale,
         json.optDouble("y", 0.0).toFloat() * scale,

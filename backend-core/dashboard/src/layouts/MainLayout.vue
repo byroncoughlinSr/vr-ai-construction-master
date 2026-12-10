@@ -193,6 +193,7 @@ const loadToVr = useLoadToVr()
 const leftDrawerOpen = ref(false)
 const headset = inHeadset()
 const devMode = import.meta.env.VITE_DEV_MODE === 'true'
+/** The backend's host, for the header. */
 const serverHost = (() => {
   try {
     return new URL(String(import.meta.env.VITE_API_BASE_URL)).host
@@ -209,6 +210,7 @@ try {
 } catch {
   // storage unavailable: follow the system
 }
+/** Switch between light and dark, remembering the choice. */
 const toggleDark = () => {
   $q.dark.toggle()
   try {
@@ -292,21 +294,21 @@ const navigation = computed(() => [
   }
 ])
 
+/** Select project `id`. */
 const onSelectProject = (id: number) => {
   projects.selectProject(id)
 }
 
+/** Reload the selected project's overview (the attention list). */
 const refreshOverview = () => {
   projects.fetchOverview().catch(err => console.warn('[MainLayout] overview failed', err))
 }
 
-// The selected project: overview for the bell, live updates for its room.
+// A newly selected project: reload the overview the bell reads.
 watch(
   () => projects.currentProjectId,
-  async id => {
-    if (!id) return
-    refreshOverview()
-    if (websocketService.connected.value) websocketService.subscribeToProject(id)
+  id => {
+    if (id) refreshOverview()
   }
 )
 // Pages change things; the bell catches up when you move on.
@@ -314,6 +316,7 @@ watch(() => route.path, () => {
   if (projects.currentProjectId) refreshOverview()
 })
 
+/** Sign out and go to the login page. */
 const logout = async () => {
   try {
     await auth.logout()

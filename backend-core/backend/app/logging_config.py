@@ -12,6 +12,7 @@ class CustomJsonFormatter(jsonlogger.JsonFormatter):
     """Custom JSON formatter with additional fields."""
 
     def add_fields(self, log_record: Dict[str, Any], record: logging.LogRecord, message_dict: Dict[str, Any]) -> None:
+        """Add the service, version and (when set) request id, user id and processing time to each JSON log line."""
         super().add_fields(log_record, record, message_dict)
 
         # Add custom fields

@@ -1,30 +1,31 @@
-"""Furniture for the rooms, built from triangles the way ``vr_plants`` builds plants.
+"""Furniture for the rooms, built from low-poly triangle meshes the way ``vr_plants`` builds plants.
 
-A floor plan may carry a ``furniture`` description (column ``floor_plans.furniture``),
-by room name, sizes in feet:
+A floor plan's ``furniture`` (column ``floor_plans.furniture``) lists pieces by room,
+sizes in feet::
 
     {"auto": true,
      "rooms": {"Dining Room": [{"type": "dining table", "seats": 6, "name": "oak farmhouse table"}],
-               "Living Room": [{"type": "sofa", "color": "navy", "place": "back"},
-                               {"type": "coffee table"}],
-               "Office": []}}
+               "Living Room": [{"type": "sofa", "color": "navy", "place": "back"}],
+               "Office": []},
+     "styles": {"Kitchen": "Farmhouse kitchen"}}
 
-``furniture_spec`` cleans what the AI (or the dashboard) sends into that shape:
-``find_piece`` matches each item's words against ``PIECES`` ("couch" → sofa,
-"queen bed" → bed, size queen), color words tint it. ``"auto": true`` furnishes
-every room the description leaves out by what it is (``auto_items``: a bedroom gets
-a bed, nightstands and a dresser); an empty list keeps a room empty.
+``furniture_spec`` cleans what the AI or the dashboard sends into that shape
+(``find_piece`` matches words against ``PIECES``). ``"auto": true`` furnishes every
+room the description leaves out by what it is (``auto_items``); an empty list keeps a
+room empty. ``styles`` gives rooms a saved room style (``room_style_service``).
 
 ``build_furniture`` places each piece in its room, in metres: against a free stretch
-of wall (never in front of a doorway, and under a window only when it is lower than
-the sill), in the middle (tables, islands), in a corner (lamps, plants) or beside
-another piece (nightstands by the bed, a coffee table in front of the sofa, chairs
-round the table). ``x``/``z`` (feet from the room's front-left corner) put a piece
-exactly there. Each piece is a low-poly mesh in metres, base on the floor and front
-toward +z, shared by every piece of the same kind, size and color; a piece whose
-name matches a 3D model made from a photo (``plant_model_service``, kind
-"furniture") is drawn with that model instead. Pieces that do not fit are listed
-as notes.
+of wall (never in front of a doorway, under a window only when lower than the sill),
+in the middle (tables, islands), in a corner (lamps, plants) or beside another piece
+(nightstands by the bed, a coffee table before the sofa). Chairs and stools listed
+with a table or island are seated round it. ``x``/``z`` (feet from the room's
+front-left corner) put a piece exactly there. A piece that does not fit is tried again
+with tighter clearances, and listed in the notes when it still does not.
+
+Each drawn piece is a mesh in metres, base on the floor and front toward +z, shared by
+every piece of the same kind, size and colour. A piece with a photo model
+(``plant_model_service``, kind "furniture") is drawn with it instead, scaled to the
+piece's real size (``_model_dims``).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from typing import Any
 
 from .vr_exterior import NAMED_COLORS, color_hex
 from .vr_geometry_service import FT_TO_M, WALL_T, _EPS
+from .style_names import find_style
 from .vr_plants import PlantMesh, SPECIES, _point_in, _shade, find_species, name_key, plant_mesh, tube
 
 logger = logging.getLogger(__name__)
@@ -177,6 +179,7 @@ WOODS = {
 
 
 def _lookup_keys() -> list[tuple[str, str]]:
+    """Every catalogue name and alias as ``(key, piece name)``, longest first, for matching words."""
     names = {name_key(name): name for name in PIECES if name != "custom"}
     names.update({name_key(alias): target for alias, target in _ALIASES.items()})
     return sorted(names.items(), key=lambda kv: -len(kv[0]))
@@ -231,6 +234,7 @@ def find_piece(text: Any, room: str = "") -> str | None:
 
 
 def _color_word(text: Any) -> str | None:
+    """The colour a named colour in ``text`` means (the longest name found), as hex, or None."""
     words = name_key(text)
     for name in sorted(NAMED_COLORS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(name_key(name))}\b", words):
@@ -239,6 +243,7 @@ def _color_word(text: Any) -> str | None:
 
 
 def _wood_word(text: Any) -> str | None:
+    """The finish a wood word in ``text`` means ("walnut", "oak"), as hex, or None."""
     words = name_key(text)
     for name in sorted(WOODS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(name)}\b", words):
@@ -255,6 +260,7 @@ _PLACES = _SIDES + ("center", "corner")
 
 
 def _num(value: Any, lo: float, hi: float) -> float | None:
+    """``value`` as a number clamped to ``lo``–``hi``, or None when it isn't one."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -265,6 +271,7 @@ def _num(value: Any, lo: float, hi: float) -> float | None:
 
 
 def _side(value: Any, options=_SIDES) -> str | None:
+    """The side ``value`` names (front, back, left, right, or one of ``options``), aliases read, or None."""
     text = name_key(value)
     for word in text.split():
         word = _SIDE_ALIASES.get(word, word)
@@ -300,6 +307,16 @@ def _between(raw: dict, room: str) -> list[str] | None:
 
 
 def _clean_item(raw: Any, room: str) -> dict | None:
+    """One furniture item as stored.
+
+    Args:
+        raw: The item as the AI or the dashboard sent it (a dict, or just a type name).
+        room: The room's ``room_kind``, which decides what a plain "chair" or "table" is.
+
+    Returns:
+        ``{"type", ...}`` with only the keys that apply to that piece, or None when it
+        names nothing.
+    """
     if isinstance(raw, str):
         raw = {"type": raw}
     if not isinstance(raw, dict):
@@ -318,14 +335,14 @@ def _clean_item(raw: Any, room: str) -> dict | None:
     for key in ("x", "z"):
         value = _num(raw.get(key), -1.0, MAX_FT * 4)
         if value is not None:
-            item[key] = round(value, 1)
+            item[key] = round(value, 2)
     if ("x" in item) != ("z" in item):
         item.pop("x", None)
         item.pop("z", None)
     for key in ("width", "depth", "height"):
         value = _num(raw.get(key), 0.1, MAX_FT)
         if value is not None:
-            item[key] = round(value, 1)
+            item[key] = round(value, 2)
     facing = _side(raw.get("facing"))
     if facing:
         item["facing"] = facing
@@ -342,10 +359,6 @@ def _clean_item(raw: Any, room: str) -> dict | None:
             item.pop("place", None)
     elif corner and PIECES[kind].builder in _WALL_BUILDERS:
         item["corner"] = corner  # against one of its walls, pushed into it
-    style = " ".join(str(raw.get("style") or "").split())[:80]
-    if style and PIECES[kind].builder in _KITCHEN:
-        item["style"] = style
-    # What a counter run or an island has, when the plan says: "no sink", "add wall cabinets".
     for key in _FEATURES.get(PIECES[kind].builder, ()):
         flag = _flag(raw.get(key) if key in raw else raw.get({"uppers": "upper"}.get(key, "")))
         if flag is not None:
@@ -395,16 +408,21 @@ def _flag(value: Any) -> bool | None:
 
 
 def _key(value: Any) -> str:
+    """``value`` as a lower-case key with spaces and dashes as underscores."""
     return re.sub(r"[\s-]+", "_", str(value or "").strip().lower())
 
 
 def furniture_spec(raw: Any) -> dict | None:
-    """Clean a ``furniture`` description (as the AI or the dashboard sent it).
+    """A ``furniture`` description as stored.
 
-    Takes ``{"auto": bool, "rooms": {name: [items]}, "styles": {name: style}}``, a
-    ``{name: [items]}`` map or a list of items that each name their ``room``.
-    ``styles`` gives rooms a saved room style (room_style_service) by name. Returns
-    the stored form or None.
+    Args:
+        raw: ``{"auto", "rooms": {name: [items]}, "styles": {name: style name}}``, a
+            ``{name: [items]}`` map, or a list of items that each name their ``room``.
+            A piece that names a ``style`` gives it to its room when ``styles`` doesn't.
+
+    Returns:
+        The cleaned description, or None when it describes nothing. An empty style
+        name is kept: in a change it takes the room's style off (``merge_furniture``).
     """
     if isinstance(raw, list):
         rooms: dict[str, list] = {}
@@ -421,17 +439,21 @@ def furniture_spec(raw: Any) -> dict | None:
     if not isinstance(rooms_raw, dict):
         rooms_raw = {k: v for k, v in raw.items() if k not in ("auto", "styles") and isinstance(v, list)}
     rooms_out: dict[str, list] = {}
+    piece_styles: dict[str, str] = {}
     for name, items in rooms_raw.items():
         name = re.sub(r"\s+", " ", str(name or "")).strip()[:80]
         if not name or not isinstance(items, list):
             continue
         kind = room_kind(name)
+        named = next((i["style"] for i in items if isinstance(i, dict) and isinstance(i.get("style"), str)
+                      and i["style"].strip()), None)
+        if named:
+            piece_styles[name] = named
         clean = [i for i in (_clean_item(r, kind) for r in items[:MAX_PER_ROOM * 2]) if i]
         rooms_out[name] = clean[:MAX_PER_ROOM]
     if rooms_out:
         spec["rooms"] = rooms_out
-    # An empty name stays: it is a change taking the room's style off (merge_furniture).
-    styles = _clean_styles(raw.get("styles"), keep_empty=True)
+    styles = {**_clean_styles(piece_styles), **_clean_styles(raw.get("styles"), keep_empty=True)}
     if styles:
         spec["styles"] = styles
     return spec or None
@@ -496,6 +518,7 @@ def move_piece(spec: dict | None, ref: dict, target: str, x_ft: float, z_ft: flo
     rooms = spec["rooms"]
 
     def items_of(name: str) -> list[dict]:
+        """The list of pieces for room ``name`` (an automatic room's written out first)."""
         key = next((k for k in rooms if k.strip().lower() == name.strip().lower()), None)
         if key is not None:
             return rooms[key]
@@ -525,7 +548,7 @@ def move_piece(spec: dict | None, ref: dict, target: str, x_ft: float, z_ft: flo
     for key in ("width", "depth"):
         if ref.get(key):
             moved[key] = ref[key]
-    moved.update({"x": round(x_ft, 1), "z": round(z_ft, 1), "rotation": round(rotation % 360, 1)})
+    moved.update({"x": round(x_ft, 2), "z": round(z_ft, 2), "rotation": round(rotation % 360, 1)})
     dest = items_of(target)
     if dest is items and at is not None:
         dest.insert(at, moved)  # same room: same place in the list, so other refs still hold
@@ -560,25 +583,21 @@ def shown_furniture(spec: dict | None, rooms: list[dict] | None) -> dict | None:
 _WHOLE_HOUSE = re.compile(r"\b(furnish\w*|furniture|empty|unfurnish\w*|clear)\b", re.I)
 
 
-def with_named_style(raw: Any, instruction: str, style_names: list[str]) -> dict | None:
-    """The AI's furniture change for ``instruction``, cleaned: the kitchen style the
-    request names is put on the kitchen pieces of rooms where the AI left it out ("in
-    Farmhouse kitchen style": Groq returned the kitchen without it), and an ``auto`` the
-    request didn't ask for is dropped (Groq sent ``false`` with a kitchen change, which
-    would have emptied every automatically furnished room)."""
+def clean_furniture_change(raw: Any, instruction: str) -> dict | None:
+    """The AI's furniture change for a request, cleaned.
+
+    Args:
+        raw: The ``furniture`` the AI returned.
+        instruction: The person's request.
+
+    Returns:
+        ``furniture_spec(raw)`` without an ``auto`` the request didn't ask for (a
+        kitchen change came back with ``"auto": false``, which would have emptied every
+        automatically furnished room), or None.
+    """
     spec = furniture_spec(raw)
     if spec and "auto" in spec and not _WHOLE_HOUSE.search(str(instruction or "")):
         spec.pop("auto")
-    words = f" {name_key(instruction)} "
-    named = next((n for n in sorted(style_names, key=len, reverse=True)
-                  if name_key(n) and f" {name_key(n)} " in words), None)
-    if not spec or not named:
-        return spec
-    for items in (spec.get("rooms") or {}).values():
-        kitchen = [i for i in items if PIECES[i["type"]].builder in _KITCHEN]
-        if kitchen and not any(i.get("style") for i in kitchen):
-            for i in kitchen:
-                i["style"] = named
     return spec
 
 
@@ -593,11 +612,19 @@ def _room_words(text: Any) -> str:
 
 
 def with_named_room_style(raw: Any, instruction: str, styles: list[dict], room_names: list[str]) -> dict | None:
-    """``raw`` (the AI's furniture change, maybe None) with the room style the request
-    names put on the rooms it is for, where the AI left it out ("make the family room
-    Cozy cabin": the AI changed nothing, or only the pieces). ``styles`` are ``{"name",
-    "room_type"}``. The rooms are the ones the request names, else every room of the
-    style's kind ("use Coastal bedroom" styles each bedroom)."""
+    """A furniture change with the room style the request names put on its rooms.
+
+    Args:
+        raw: The AI's furniture change, or None.
+        instruction: The request ("make the family room Cozy cabin").
+        styles: Saved styles, each ``{"name", "room_type"}``.
+        room_names: The house's rooms.
+
+    Returns:
+        The cleaned change with ``styles`` set for the rooms the request names, else for
+        every room of the style's kind; unchanged when no style is named or the AI
+        already put it on.
+    """
     from .room_style_service import ROOM_KINDS
 
     spec = furniture_spec(raw) if raw is not None else None
@@ -671,15 +698,23 @@ def style_models(items: list[dict]) -> dict[str, int]:
 
 
 def with_style_items(change: dict | None, current: dict | None, rooms: list[dict],
-                     kitchen_styles: list[dict], room_styles: list[dict]) -> dict | None:
-    """``change`` (a cleaned furniture change) with the items of each style it newly puts
-    on a room written into that room's list: a room style named in ``styles``, or a
-    kitchen style on a kitchen piece, that ``current`` didn't already give the room.
-    What the room has already (its listed items, or what ``auto`` furnishes it with) is
-    kept; only types it lacks are added. Once written they are the room's own, so a
-    later change can take one out without the style putting it back.
-    ``rooms`` are the plan's rooms (``name``, ``dimensions`` in feet); the styles are
-    ``ready_styles`` dicts with ``name`` and ``items``."""
+                     styles: list[dict]) -> dict | None:
+    """A furniture change with the items of each style it newly puts on a room written
+    into that room's list.
+
+    Args:
+        change: A cleaned furniture change.
+        current: The furniture before the change.
+        rooms: The plan's rooms (``name``, ``dimensions`` in feet), for rooms ``auto``
+            furnishes.
+        styles: ``room_style_service.ready_styles``.
+
+    Returns:
+        ``change`` in which every room given a style it didn't have has that style's
+        item types it lacked added (and a kitchen style a counter run to draw its
+        cabinetry on). Once written they are the room's own, so a later
+        change can take one out without the style putting it back.
+    """
     if not change:
         return change
     current = current or {}
@@ -690,26 +725,11 @@ def with_style_items(change: dict | None, current: dict | None, rooms: list[dict
     by_name = {str(r.get("name") or "").strip().lower(): r for r in rooms if isinstance(r, dict)}
     auto = change.get("auto", current.get("auto", False))
 
-    def find(styles: list[dict], name: Any) -> dict | None:
-        key = name_key(name)
-        return next((st for st in styles if key and name_key(st["name"]) == key), None)
-
-    def kitchen_style_of(items: list[dict] | None) -> str:
-        return next((name_key(i["style"]) for i in items or [] if i.get("style")), "")
-
-    newly: dict[str, list[dict]] = {}  # room name (as in the change) -> styles newly on it
     for room, style_name in (change.get("styles") or {}).items():
-        st = find(room_styles, style_name)
-        if st and cur_styles.get(room.strip().lower()) != name_key(st["name"]):
-            newly.setdefault(room, []).append(st)
-    for room, items in (change.get("rooms") or {}).items():
-        named = kitchen_style_of(items)
-        st = find(kitchen_styles, named) if named else None
-        if st and kitchen_style_of(cur_rooms.get(room.strip().lower())) != named:
-            newly.setdefault(room, []).append(st)
-
-    for room, styles in newly.items():
+        st = find_style(styles, style_name)
         lower = room.strip().lower()
+        if not st or cur_styles.get(lower) == name_key(st["name"]):
+            continue
         existing = next((v for k, v in out_rooms.items() if k.strip().lower() == lower), None)
         if existing is not None:
             items = list(existing)
@@ -725,14 +745,16 @@ def with_style_items(change: dict | None, current: dict | None, rooms: list[dict
         else:
             items = []
         have = {i["type"] for i in items}
-        for st in styles:
-            for entry in st.get("items") or []:
-                if entry["type"] in have or len(items) >= MAX_PER_ROOM:
-                    continue
-                item = _clean_item({"type": entry["type"], "count": entry.get("count", 1)}, room_kind(room))
-                if item:
-                    items.append(item)
-                    have.add(entry["type"])
+        if st.get("room_type") == "kitchen" and not any(PIECES[t].builder == "counter" for t in have):
+            items.insert(0, {"type": "counter"})
+            have.add("counter")
+        for entry in st.get("items") or []:
+            if entry["type"] in have or len(items) >= MAX_PER_ROOM:
+                continue
+            item = _clean_item({"type": entry["type"], "count": entry.get("count", 1)}, room_kind(room))
+            if item:
+                items.append(item)
+                have.add(entry["type"])
         out_rooms = {k: v for k, v in out_rooms.items() if k.strip().lower() != lower}
         out_rooms[room] = items
     if out_rooms:
@@ -848,6 +870,11 @@ def auto_items(name: str, length_m: float, width_m: float) -> list[dict]:
 
 
 # --- Mesh building ------------------------------------------------------------------
+#
+# Every piece builder (BUILDERS) takes ``(m, W, D, H, c, o)``: it draws into mesh ``m`` a
+# piece ``W`` wide (x), ``D`` deep (z) and ``H`` tall in metres, base at y = 0, centred,
+# front toward +z, in colours ``c`` (``{"main", "wood", ...}``) with options ``o``
+# (``{"sink": True, ...}``), and returns nothing.
 
 def box(m: PlantMesh, color: str, x0: float, x1: float, y0: float, y1: float, z0: float, z1: float,
         bottom: bool = False):
@@ -886,6 +913,7 @@ def _legs(m: PlantMesh, color: str, W: float, D: float, top: float, inset: float
 
 def _sofa_body(m: PlantMesh, c: dict, x0: float, x1: float, zb: float, zf: float, H: float,
                arm_l: bool, arm_r: bool, cushions: int, back: bool = True):
+    """A sofa from ``x0`` to ``x1`` and ``zb`` (back) to ``zf`` (front): frame, ``cushions`` seat cushions, arms on the sides asked for and, when ``back``, a backrest."""
     seat, arm_h, back_t = 0.42, min(0.64, H * 0.75), 0.22
     frame, cushion, legs = _shade(c["main"], 0.82), c["main"], c["wood"]
     a = min(0.2, (x1 - x0) * 0.12)
@@ -907,18 +935,22 @@ def _sofa_body(m: PlantMesh, c: dict, x0: float, x1: float, zb: float, zf: float
 
 
 def _cushions(width: float) -> int:
+    """How many seat cushions a sofa ``width`` metres wide has (1–3)."""
     return 1 if width < 1.2 else 2 if width < 1.9 else 3
 
 
 def _sofa(m, W, D, H, c, o):
+    """A sofa with two arms."""
     _sofa_body(m, c, -W / 2, W / 2, -D / 2, D / 2, H, True, True, _cushions(W))
 
 
 def _armchair(m, W, D, H, c, o):
+    """An armchair: a one-cushion sofa."""
     _sofa_body(m, c, -W / 2, W / 2, -D / 2, D / 2, H, True, True, 1)
 
 
 def _sectional(m, W, D, H, c, o):
+    """An L-shaped sectional, its chaise running forward on the right."""
     main_d = min(1.0, D * 0.48)
     cw = min(1.0, W * 0.38)
     _sofa_body(m, c, -W / 2, W / 2 - cw, -D / 2, -D / 2 + main_d, H, True, False, _cushions(W - cw))
@@ -928,6 +960,7 @@ def _sectional(m, W, D, H, c, o):
 
 
 def _chair(m, W, D, H, c, o):
+    """A dining chair: four legs, a seat and a back."""
     wood, seat = c["wood"], 0.46
     t = 0.035
     _legs(m, wood, W, D, seat - 0.03, 0.02, t)
@@ -940,6 +973,7 @@ def _chair(m, W, D, H, c, o):
 
 
 def _office_chair(m, W, D, H, c, o):
+    """An office chair: five-star base, column, seat and back."""
     dark, main = "#2f3133", c["main"]
     for k in range(5):
         ang = 2 * math.pi * k / 5
@@ -952,6 +986,7 @@ def _office_chair(m, W, D, H, c, o):
 
 
 def _stool(m, W, D, H, c, o):
+    """A bar stool: four legs and a round seat."""
     wood, r = c["wood"], min(W, D) * 0.4
     for k in range(4):
         ang = math.pi / 4 + k * math.pi / 2
@@ -966,6 +1001,7 @@ def _stool(m, W, D, H, c, o):
 
 
 def _bench(m, W, D, H, c, o):
+    """A bench: a slab on two leg frames."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.05, H, -D / 2, D / 2)
     for sx in (-1, 1):
@@ -975,6 +1011,7 @@ def _bench(m, W, D, H, c, o):
 
 
 def _table(m, W, D, H, c, o):
+    """A rectangular table: top, apron and four legs."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.045, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.9), -W / 2 + 0.06, W / 2 - 0.06, H - 0.12, H - 0.045, -D / 2 + 0.06, D / 2 - 0.06)
@@ -982,6 +1019,7 @@ def _table(m, W, D, H, c, o):
 
 
 def _round_table(m, W, D, H, c, o):
+    """A round table on a pedestal."""
     wood, r = c["wood"], min(W, D) / 2
     disc(m, wood, 0, 0, H - 0.045, H, r, 20)
     tube(m, _shade(wood, 0.9), (0, 0.05, 0), (0, H - 0.045, 0), 0.07, 0.06, 10)
@@ -989,6 +1027,7 @@ def _round_table(m, W, D, H, c, o):
 
 
 def _coffee_table(m, W, D, H, c, o):
+    """A coffee table with a lower shelf."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.04, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.92), -W / 2 + 0.06, W / 2 - 0.06, 0.1, 0.13, -D / 2 + 0.06, D / 2 - 0.06)
@@ -996,6 +1035,7 @@ def _coffee_table(m, W, D, H, c, o):
 
 
 def _side_table(m, W, D, H, c, o):
+    """A side table with a lower shelf."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.035, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.92), -W / 2 + 0.04, W / 2 - 0.04, H * 0.35, H * 0.38, -D / 2 + 0.04, D / 2 - 0.04)
@@ -1003,6 +1043,7 @@ def _side_table(m, W, D, H, c, o):
 
 
 def _console(m, W, D, H, c, o):
+    """A console table: top, drawer band, low shelf and legs."""
     wood = c["wood"]
     box(m, wood, -W / 2, W / 2, H - 0.035, H, -D / 2, D / 2)
     box(m, _shade(wood, 0.9), -W / 2 + 0.03, W / 2 - 0.03, H - 0.16, H - 0.035, -D / 2 + 0.03, D / 2 - 0.03)
@@ -1032,10 +1073,12 @@ def _cabinet_body(m, W, D, H, color, drawers_rows: int, cols: int, foot: float =
 
 
 def _dresser(m, W, D, H, c, o):
+    """A dresser: three or five rows of drawers, one or two columns."""
     _cabinet_body(m, W, D, H, c["wood"], 3 if H < 1.0 else 5, 2 if W > 1.0 else 1)
 
 
 def _nightstand(m, W, D, H, c, o):
+    """A nightstand with two drawers and a lamp on it."""
     _cabinet_body(m, W, D, H * 0.85, c["wood"], 2, 1)
     # A lamp on it.
     disc(m, "#d8d2c4", 0, 0, H * 0.85, H * 0.85 + 0.02, 0.06, 10)
@@ -1044,10 +1087,12 @@ def _nightstand(m, W, D, H, c, o):
 
 
 def _wardrobe(m, W, D, H, c, o):
+    """A wardrobe with two doors."""
     _cabinet_body(m, W, D, H, c["wood"], 1, 2, foot=0.06, doors=True)
 
 
 def _cabinet(m, W, D, H, c, o):
+    """A low cabinet with a door every half metre."""
     _cabinet_body(m, W, D, H, c["wood"], 1, max(2, round(W / 0.5)), doors=True)
 
 
@@ -1055,6 +1100,7 @@ _BOOK_COLORS = ("#7a2e2e", "#2e4a7a", "#3f6b3a", "#c9a227", "#e8e2d0", "#4a3a5e"
 
 
 def _bookshelf(m, W, D, H, c, o):
+    """A bookshelf: sides, shelves and rows of books."""
     wood = c["wood"]
     t = 0.025
     box(m, wood, -W / 2, -W / 2 + t, 0, H, -D / 2, D / 2)
@@ -1081,6 +1127,7 @@ def _bookshelf(m, W, D, H, c, o):
 
 
 def _tv_stand(m, W, D, H, c, o):
+    """A TV stand with three doors and a television on it."""
     _cabinet_body(m, W, D, H, c["wood"], 1, 3, doors=True)
     sw = min(W * 0.85, 1.6)
     sh = sw * 9 / 16
@@ -1091,6 +1138,7 @@ def _tv_stand(m, W, D, H, c, o):
 
 
 def _piano(m, W, D, H, c, o):
+    """An upright piano: case, keyboard and keys."""
     body = c["main"]
     box(m, body, -W / 2, W / 2, 0.06, H, -D / 2, D / 2 - 0.25)
     box(m, body, -W / 2, -W / 2 + 0.06, 0, 0.75, -D / 2, D / 2)
@@ -1253,6 +1301,7 @@ def _counter(m, W, D, H, c, o):
 
 
 def _fridge_at(m, x0: float, x1: float, D: float, H: float):
+    """A refrigerator from ``x0`` to ``x1`` (``D`` deep, ``H`` tall): body, two doors and handles."""
     box(m, STEEL, x0, x1, 0, H, -D / 2, D / 2 - 0.03)
     box(m, _shade(STEEL, 1.05), x0 + 0.01, x1 - 0.01, H * 0.36, H - 0.01, D / 2 - 0.03, D / 2)
     box(m, _shade(STEEL, 1.05), x0 + 0.01, x1 - 0.01, 0.02, H * 0.36 - 0.012, D / 2 - 0.03, D / 2)
@@ -1262,6 +1311,7 @@ def _fridge_at(m, x0: float, x1: float, D: float, H: float):
 
 
 def _range_at(m, cx: float, D: float, H: float):
+    """A 30 inch range centred at ``cx``: body, cooktop, four burners, oven door and knobs."""
     box(m, STEEL, cx - 0.38, cx + 0.38, 0, H - 0.04, -D / 2, D / 2)
     box(m, "#1b1b1b", cx - 0.38, cx + 0.38, H - 0.04, H - 0.01, -D / 2, D / 2)
     for bx in (-0.18, 0.18):
@@ -1272,6 +1322,7 @@ def _range_at(m, cx: float, D: float, H: float):
 
 
 def _island(m, W, D, H, c, o):
+    """A kitchen island: cabinets, a countertop overhanging the seating side, and a sink when ``o`` asks."""
     cab, top = c["main"], c.get("top", "#e6e1d8")
     over = 0.28  # the stools tuck under the front
     box(m, "#3a3a3a", -W / 2 + 0.05, W / 2 - 0.05, 0, 0.1, -D / 2 + 0.07, D / 2 - over - 0.05)
@@ -1298,10 +1349,12 @@ def _island(m, W, D, H, c, o):
 
 
 def _fridge(m, W, D, H, c, o):
+    """A refrigerator."""
     _fridge_at(m, -W / 2, W / 2, D, H)
 
 
 def _stove(m, W, D, H, c, o):
+    """A range, or with ``o["corner"]`` a corner unit with the range across it."""
     if o.get("corner"):
         _corner_stove(m, W, H, o.get("cabinet") or WHITE, c.get("top", "#e6e1d8"), o)
     else:
@@ -1320,6 +1373,7 @@ def _corner_size(range_w: float = RANGE_W) -> float:
 def _ear_clip(poly: list[tuple[float, float]]) -> list[tuple[int, int, int]]:
     """Triangles of a simple counter-clockwise polygon."""
     def cross(o, a, b):
+        """The z of (``a`` − ``o``) × (``b`` − ``o``): positive when o, a, b turn left."""
         return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
     idx, tris = list(range(len(poly))), []
@@ -1378,6 +1432,7 @@ def _corner_stove(m, L, H, cab, top, o: dict | None = None):
     c = mid - sd / 2 * r2  # the range's centre
 
     def at(u, v):  # corner-relative to local
+        """The point ``u``, ``v`` from the corner, in the piece's centred frame."""
         return u - L / 2, v - L / 2
 
     back = mid - sd * r2
@@ -1420,6 +1475,7 @@ def corner_stove_spot(L: float, depth: float) -> tuple[float, float, tuple[float
 
 
 def _toilet(m, W, D, H, c, o):
+    """A toilet: tank, bowl and seat."""
     white = c["main"]
     box(m, white, -0.22, 0.22, 0.4, 0.78, -D / 2, -D / 2 + 0.2)
     box(m, _shade(white, 0.95), -0.23, 0.23, 0.78, 0.8, -D / 2 - 0.005, -D / 2 + 0.205)
@@ -1430,6 +1486,7 @@ def _toilet(m, W, D, H, c, o):
 
 
 def _vanity(m, W, D, H, c, o):
+    """A bathroom vanity: cabinet, top, one or two basins and a mirror."""
     cab = c.get("wood_cab", c["wood"])
     _cabinet_body(m, W, D, 0.82, cab, 1, max(1, round(W / 0.5)), doors=True)
     box(m, "#e8e4dc", -W / 2 - 0.01, W / 2 + 0.01, 0.82, 0.85, -D / 2, D / 2 + 0.01)
@@ -1446,6 +1503,7 @@ def _vanity(m, W, D, H, c, o):
 
 
 def _bathtub(m, W, D, H, c, o):
+    """A bathtub: base, four walls and the tap."""
     white, t = c["main"], 0.08
     box(m, white, -W / 2, W / 2, 0, 0.12, -D / 2, D / 2)
     box(m, white, -W / 2, W / 2, 0.12, H, -D / 2, -D / 2 + t)
@@ -1458,6 +1516,7 @@ def _bathtub(m, W, D, H, c, o):
 
 
 def _shower(m, W, D, H, c, o):
+    """A shower: tray, drain, glass panels and the head."""
     metal = c["main"]
     box(m, "#f4f4f2", -W / 2, W / 2, 0, 0.08, -D / 2, D / 2)
     box(m, "#c8cdd0", -0.05, 0.05, 0.08, 0.082, -0.05, 0.05)
@@ -1482,6 +1541,7 @@ def _dishwasher(m, W, D, H, c, o):
 
 
 def _washer(m, W, D, H, c, o):
+    """A front-loading washer (or dryer): body, control strip and door."""
     white = c["main"]
     box(m, white, -W / 2, W / 2, 0, H, -D / 2, D / 2)
     box(m, "#d9dcde", -W / 2, W / 2, H - 0.14, H, D / 2, D / 2 + 0.01)
@@ -1491,6 +1551,7 @@ def _washer(m, W, D, H, c, o):
 
 
 def _bed(m, W, D, H, c, o):
+    """A bed: frame, mattress, cover, pillows and headboard (a crib's rails with ``o["crib"]``)."""
     wood, bedding = c["wood"], c["main"]
     frame_top, mattress_top = 0.32, 0.58
     _legs(m, _shade(wood, 0.85), W, D, 0.12, 0.03, 0.06)
@@ -1519,10 +1580,12 @@ def _bed(m, W, D, H, c, o):
 
 
 def _crib(m, W, D, H, c, o):
+    """A crib: a small bed with rails."""
     _bed(m, W, D, min(H, 1.0), {**c, "main": "#f2e6d8"}, {"crib": True})
 
 
 def _rug(m, W, D, H, c, o):
+    """A rug with a darker border."""
     main = c["main"]
     border = 0.1
     box(m, main, -W / 2 + border, W / 2 - border, 0, 0.012, -D / 2 + border, D / 2 - border)
@@ -1534,12 +1597,14 @@ def _rug(m, W, D, H, c, o):
 
 
 def _lamp(m, W, D, H, c, o):
+    """A floor lamp: base, pole and shade."""
     disc(m, "#3b3b3b", 0, 0, 0, 0.03, min(W, D) * 0.3, 12)
     tube(m, "#5a5a5a", (0, 0.03, 0), (0, H - 0.3, 0), 0.012, 0.012, 6)
     tube(m, c["main"], (0, H - 0.38, 0), (0, H, 0), min(W, D) * 0.34, min(W, D) * 0.24, 14, cap=True)
 
 
 def _potted_plant(m, W, D, H, c, o):
+    """A potted plant: pot, soil and its leaves."""
     pot_h = min(0.45, H * 0.3)
     r = min(W, D) * 0.28
     tube(m, c["main"], (0, 0, 0), (0, pot_h, 0), r * 0.75, r, 12)
@@ -1552,6 +1617,7 @@ def _potted_plant(m, W, D, H, c, o):
 
 
 def _custom(m, W, D, H, c, o):
+    """A free-form piece: a plain block with a lid."""
     main = c["main"]
     box(m, _shade(main, 0.92), -W / 2, W / 2, 0, H - 0.03, -D / 2, D / 2)
     box(m, main, -W / 2 - 0.01, W / 2 + 0.01, H - 0.03, H, -D / 2 - 0.01, D / 2 + 0.01)
@@ -1597,9 +1663,11 @@ def piece_mesh(builder: str, W: float, D: float, H: float, colors: tuple, option
 
 _INWARD = {"front": (0.0, 1.0), "back": (0.0, -1.0), "left": (1.0, 0.0), "right": (-1.0, 0.0)}
 _OPPOSITE = {"front": "back", "back": "front", "left": "right", "right": "left"}
+_FACING = {"front": (0, -1), "back": (0, 1), "left": (-1, 0), "right": (1, 0)}
 # A kitchen run: these stand flush against each other, without room to walk between.
 _RUN = {"counter", "fridge", "stove", "dishwasher"}
-_KITCHEN = {"counter", "island", "fridge", "stove", "dishwasher"}  # what a kitchen style draws
+# What a kitchen style's cabinetry is drawn on.
+_KITCHEN = {"counter", "island", "fridge", "stove", "dishwasher"}
 # Pieces that go against a wall even when the plan says where (they need one behind them).
 _WALL_BUILDERS = {"sofa", "sectional", "bed", "crib", "dresser", "wardrobe", "bookshelf", "tv_stand", "cabinet",
                   "piano", "counter", "fridge", "stove", "toilet", "vanity", "bathtub", "washer", "console", "desk"}
@@ -1608,6 +1676,8 @@ _ORDER = {
     "wall": 0, "center": 1, "opposite_sofa": 2, "beside_bed": 3, "front_of_sofa": 3, "beside_sofa": 4,
     "facing_sofa": 4, "front_of_desk": 5, "front_of_island": 5, "corner": 6, "under": 7,
 }
+# Seating that a table or an island in the same room takes as its own chairs.
+_SEATING = {"table": "dining chair", "round_table": "dining chair", "island": "bar stool"}
 
 
 def yaw_facing(fx: float, fz: float) -> float:
@@ -1616,12 +1686,13 @@ def yaw_facing(fx: float, fz: float) -> float:
 
 
 def _turn(yaw: float, lx: float, lz: float) -> tuple[float, float]:
-    """A local (x, z) offset of a piece turned ``yaw`` degrees, in world axes."""
+    """A local (x, z) offset of a piece turned ``yaw`` degrees, returned in world axes."""
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     return lx * c - lz * s, lx * s + lz * c
 
 
 def _outline(cx: float, cz: float, W: float, D: float, yaw: float) -> list[list[float]]:
+    """The four plan corners ``[[x, z], ...]`` of a ``W`` × ``D`` piece centred on (cx, cz), turned ``yaw``."""
     pts = []
     for lx, lz in ((-W / 2, -D / 2), (W / 2, -D / 2), (W / 2, D / 2), (-W / 2, D / 2)):
         dx, dz = _turn(yaw, lx, lz)
@@ -1630,17 +1701,21 @@ def _outline(cx: float, cz: float, W: float, D: float, yaw: float) -> list[list[
 
 
 def _aabb(cx: float, cz: float, W: float, D: float, yaw: float) -> tuple[float, float, float, float]:
+    """The axis-aligned plan bounds ``(x0, x1, z0, z1)`` of a turned piece."""
     pts = _outline(cx, cz, W, D, yaw)
     xs, zs = [p[0] for p in pts], [p[1] for p in pts]
     return min(xs), max(xs), min(zs), max(zs)
 
 
 def _overlap(a: tuple, b: tuple) -> bool:
+    """Whether two ``(x0, x1, z0, z1)`` boxes overlap by more than ``_EPS``."""
     return a[0] < b[1] - _EPS and b[0] < a[1] - _EPS and a[2] < b[3] - _EPS and b[2] < a[3] - _EPS
 
 
 @dataclass
 class Placed:
+    """A piece placed in a room: its item, size and pose (metres, degrees)."""
+
     item: dict
     piece: Piece
     W: float
@@ -1650,29 +1725,60 @@ class Placed:
     cz: float
     yaw: float
     side: str | None = None  # the wall it stands against
-    parts: tuple = ()  # chairs and stools that came with it
+    parts: tuple = ()  # (cx, cz, W, D, yaw) of the chairs and stools that came with it
     options: tuple = ()  # what its mesh was drawn with (a counter's sink)
     corner: str | None = None  # the corner it stands in ("front-right")
 
 
-class RoomSpace:
-    """One room's floor: its inside (walls' inner faces), the zones kept clear in
-    front of doorways and windows, and the pieces placed so far."""
+@dataclass(frozen=True)
+class Clearance:
+    """How much floor is kept free in front of each kind of opening (metres) and between pieces."""
 
-    DOOR_CLEAR = 0.9  # metres kept free in front of a doorway
-    WALK = 0.1  # gap between pieces
+    door: float
+    open: float
+    bay: float
+    window: float
+    walk: float
+
+
+NORMAL = Clearance(door=0.9, open=0.6, bay=0.3, window=0.5, walk=0.1)
+TIGHT = Clearance(door=0.5, open=0.4, bay=0.15, window=0.3, walk=0.05)
+
+
+class RoomSpace:
+    """One room's floor: its inside (walls' inner faces), the zones kept clear in front
+    of doorways and windows, and the pieces placed so far."""
 
     def __init__(self, name: str, rect: dict, openings: list[dict]):
+        """Set up the room ``name`` with outer bounds ``rect`` (``x0``/``x1``/``z0``/``z1``,
+        metres) and every opening cut in the house's walls."""
         self.name = name
         self.rect = rect
         self.x0, self.x1 = rect["x0"] + WALL_T, rect["x1"] - WALL_T
         self.z0, self.z1 = rect["z0"] + WALL_T, rect["z1"] - WALL_T
         self.placed: list[Placed] = []
-        # (x0, x1, z0, z1, allowed height below it)
+        self._openings = [o for o in openings if self._on_wall(o)]
+        self.clearance = NORMAL
         self.keep_clear: list[tuple[float, float, float, float, float]] = []
-        self.open_clear: dict[str, list[tuple]] = {}  # the keep_clear zones of opened-up walls, by side
+        self.open_clear: dict[str, list[tuple]] = {}
+        self._zones()
+
+    def _side_lines(self) -> dict[str, tuple[str, float]]:
+        """Each side's wall as ``(axis, line)``: the axis it runs along and where."""
+        r = self.rect
+        return {"front": ("x", r["z0"]), "back": ("x", r["z1"]), "left": ("z", r["x0"]), "right": ("z", r["x1"])}
+
+    def _on_wall(self, o: dict) -> bool:
+        """Whether opening ``o`` is in one of this room's walls."""
+        return any(o["axis"] == axis and abs(o["line"] - line) <= _EPS for axis, line in self._side_lines().values())
+
+    def _zones(self) -> None:
+        """Fill ``keep_clear`` (``(x0, x1, z0, z1, height allowed below)``) and ``open_clear``
+        (the opened-up walls' zones, by side) for the current ``clearance``."""
+        c = self.clearance
+        self.keep_clear, self.open_clear = [], {}
         for side, (axis, line) in self._side_lines().items():
-            for o in openings:
+            for o in self._openings:
                 if o["axis"] != axis or abs(o["line"] - line) > _EPS:
                     continue
                 lo, hi = (self.x0, self.x1) if axis == "x" else (self.z0, self.z1)
@@ -1681,22 +1787,26 @@ class RoomSpace:
                     continue
                 kind = o.get("kind") or ("door" if o["bottom"] < 0.05 else "window")
                 if kind == "door":
-                    depth, below, pad = self.DOOR_CLEAR, 0.0, 0.1
-                elif kind == "open":  # an opened-up wall: a way through, less than a door's swing
-                    depth, below, pad = 0.6, 0.0, 0.0
-                elif kind == "bay":  # a bay window's bump-out: step into it, sit in front of it
-                    depth, below, pad = 0.3, 0.0, 0.0
-                else:  # a window: only what is taller than the sill is in the way
-                    depth, below, pad = 0.5, o["bottom"] - 0.02, 0.05
-                self.keep_clear.append(self._zone(side, a - pad, b + pad, depth) + (below,))
+                    depth, below, pad = c.door, 0.0, 0.1
+                elif kind == "open":
+                    depth, below, pad = c.open, 0.0, 0.0
+                elif kind == "bay":
+                    depth, below, pad = c.bay, 0.0, 0.0
+                else:
+                    depth, below, pad = c.window, o["bottom"] - 0.02, 0.05
+                zone = self._zone(side, a - pad, b + pad, depth) + (below,)
+                self.keep_clear.append(zone)
                 if kind == "open":
-                    self.open_clear.setdefault(side, []).append(self.keep_clear[-1])
+                    self.open_clear.setdefault(side, []).append(zone)
 
-    def _side_lines(self) -> dict[str, tuple[str, float]]:
-        r = self.rect
-        return {"front": ("x", r["z0"]), "back": ("x", r["z1"]), "left": ("z", r["x0"]), "right": ("z", r["x1"])}
+    def use(self, clearance: Clearance) -> None:
+        """Switch to ``clearance`` (``NORMAL`` or ``TIGHT``) for the pieces placed next."""
+        if clearance is not self.clearance:
+            self.clearance = clearance
+            self._zones()
 
     def _zone(self, side: str, a: float, b: float, depth: float) -> tuple[float, float, float, float]:
+        """The plan box ``depth`` deep in from ``side``, from ``a`` to ``b`` along it."""
         if side == "front":
             return a, b, self.z0, self.z0 + depth
         if side == "back":
@@ -1707,17 +1817,32 @@ class RoomSpace:
 
     @property
     def size(self) -> tuple[float, float]:
+        """The inside's size ``(along x, along z)`` in metres."""
         return self.x1 - self.x0, self.z1 - self.z0
 
     def side_span(self, side: str) -> tuple[float, float]:
+        """Where the wall on ``side`` starts and ends along its own axis."""
         return (self.x0, self.x1) if side in ("front", "back") else (self.z0, self.z1)
 
+    def padded(self, p: Placed) -> tuple:
+        """``raw_box(p)`` with room to walk round it."""
+        x0, x1, z0, z1 = raw_box(p)
+        pad = self.clearance.walk
+        return x0 - pad, x1 + pad, z0 - pad, z1 + pad
+
     def fits(self, box_: tuple, height: float, ignore: tuple = (), flush: bool = False) -> bool:
-        """Whether a piece this tall with these plan bounds is inside the room, clear
-        of doorways (and of windows unless it is lower than the sill) and of the
-        other pieces. ``height`` is what stands against the wall: a bed's headboard
-        may run up in front of a window, its mattress may not. ``flush``: a piece of
-        a kitchen run may touch the run's other pieces."""
+        """Whether a piece fits here.
+
+        Args:
+            box_: Its plan bounds ``(x0, x1, z0, z1)``.
+            height: How tall it is where it meets a window (``_wall_height``).
+            ignore: Pieces it may touch (a nightstand set beside the bed).
+            flush: A piece of a kitchen run, which may touch the run's other pieces.
+
+        Returns:
+            True when it is inside the room, clear of doorways (and of windows unless
+            lower than the sill) and of the other pieces.
+        """
         x0, x1, z0, z1 = box_
         if x0 < self.x0 - _EPS or x1 > self.x1 + _EPS or z0 < self.z0 - _EPS or z1 > self.z1 + _EPS:
             return False
@@ -1727,13 +1852,13 @@ class RoomSpace:
         for p in self.placed:
             if p.piece.builder == "rug":
                 continue
-            # A piece set beside another (a nightstand by the bed) only has to miss it.
-            if _overlap(box_, raw_box(p) if p in ignore or (flush and p.piece.builder in _RUN) else p_box(p)):
+            other = raw_box(p) if p in ignore or (flush and p.piece.builder in _RUN) else self.padded(p)
+            if _overlap(box_, other):
                 return False
         return True
 
     def against(self, side: str, t: float, W: float, D: float) -> tuple[float, float, float]:
-        """Centre and yaw of a piece ``W`` × ``D`` with its back on ``side``, ``t`` along it."""
+        """Centre ``(cx, cz)`` and yaw of a ``W`` × ``D`` piece with its back on ``side``, ``t`` along it."""
         fx, fz = _INWARD[side]
         gap = 0.02
         if side == "front":
@@ -1745,7 +1870,8 @@ class RoomSpace:
         return self.x1 - gap - D / 2, t, yaw_facing(fx, fz)
 
     def wall_spots(self, side: str, W: float, D: float, H: float, extra=None, flush: bool = False) -> list[float]:
-        """Every position along ``side`` (5 cm apart) where the piece fits."""
+        """Every position along ``side`` (5 cm apart) where a ``W`` × ``D`` piece ``H`` tall
+        fits (and ``extra(cx, cz, yaw)`` holds, when given)."""
         lo, hi = self.side_span(side)
         spots = []
         t = lo + W / 2 + 0.02
@@ -1758,19 +1884,13 @@ class RoomSpace:
 
 
 def raw_box(p: Placed) -> tuple:
-    """The plan bounds of a piece and the chairs that came with it."""
+    """The plan bounds ``(x0, x1, z0, z1)`` of a piece and the chairs that came with it."""
     boxes = [_aabb(p.cx, p.cz, p.W, p.D, p.yaw)] + [_aabb(*part[:5]) for part in p.parts]
     return (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def p_box(p: Placed) -> tuple:
-    """``raw_box`` with room to walk round it."""
-    x0, x1, z0, z1 = raw_box(p)
-    pad = RoomSpace.WALK
-    return x0 - pad, x1 + pad, z0 - pad, z1 + pad
-
-
 def _longest_run(spots: list[float]) -> float:
+    """The longest stretch (metres) of consecutive ``wall_spots`` positions."""
     if not spots:
         return 0.0
     best = run = 0.0
@@ -1781,9 +1901,8 @@ def _longest_run(spots: list[float]) -> float:
 
 
 def _wall_height(piece: Piece, H: float) -> float:
-    """How tall a piece is where it meets a window: a bed only to its mattress (the
-    headboard may stand in front of the glass), a counter just under the sill (the
-    sink under the kitchen window)."""
+    """How tall a piece ``H`` high is where it meets a window: a bed only to its mattress
+    (the headboard may stand in front of the glass), a counter just under the sill."""
     if piece.builder in ("bed", "crib"):
         return min(H, 0.66)
     if piece.builder in ("counter", "vanity", "island", "washer"):
@@ -1792,22 +1911,64 @@ def _wall_height(piece: Piece, H: float) -> float:
 
 
 def _m(feet: float) -> float:
+    """``feet`` in metres."""
     return feet * FT_TO_M
 
 
 # --- Sizes and colors of one item ---------------------------------------------------
 
 def _size(item: dict, piece: Piece, space: RoomSpace) -> tuple[float, float, float]:
+    """A drawn piece's width, depth and height in metres: the item's own sizes, else the
+    catalogue's (a bed by its size word); a counter as long as the room's longer wall
+    and a rug kept off the walls."""
     W, D, H = piece.width, piece.depth, piece.height
     if item["type"] == "bed" and item.get("size") in BED_SIZES:
         W, D = BED_SIZES[item["size"]]
     W, D, H = (_m(item.get(k, v)) for k, v in (("width", W), ("depth", D), ("height", H)))
     room_w, room_d = space.size
     if piece.builder == "counter" and "width" not in item:
-        W = max(room_w, room_d)  # trimmed to the wall it lands on
+        W = max(room_w, room_d)
     if piece.builder == "rug" and "width" not in item:
         W, D = min(W, room_w - 0.6), min(D, room_d - 0.6)
     return max(0.2, W), max(0.1, D), max(0.01, H)
+
+
+# A photo model's plan size is scaled at most this much against its height.
+MAX_STRETCH = 1.35
+
+
+def _model_dims(model: dict, item: dict, piece: Piece, W: float, D: float,
+                H: float) -> tuple[float, float, float, dict]:
+    """The size a photo model is drawn at in place of a piece.
+
+    Every model is 1 m tall with ``footprint`` ``(x, z)`` metres per metre of height.
+    Its height is the item's own, else the model's ``height_ft``, else the piece's. Its
+    plan keeps the photo's proportions and is scaled toward the piece's footprint area
+    (``W`` × ``D``) by at most ``MAX_STRETCH``, so a table seats its chairs and every
+    model is in proportion with the drawn pieces round it. A free-form ("custom") piece
+    keeps the model's own size.
+
+    Args:
+        model: A ``ready_models`` entry with a ``footprint``.
+        item: The plan item.
+        piece: Its catalogue piece.
+        W, D, H: The size the piece should have, metres (in the piece's frame).
+
+    Returns:
+        ``(W, D, H, scale)``: the drawn size in the piece's frame, and the scale
+        ``{"x", "y", "z"}`` in the model's own axes (its ``turn`` swaps x and z).
+    """
+    fx, fz = model["footprint"]
+    turned = model.get("turn") in (90, 270)
+    sy = H if "height" in item or not model.get("height_ft") else _m(model["height_ft"])
+    k = 1.0
+    if piece.builder != "custom" or "width" in item or "depth" in item:
+        k = math.sqrt((W * D) / (fx * fz * sy * sy))
+        k = min(MAX_STRETCH, max(1 / MAX_STRETCH, k))
+    sx = sz = sy * k
+    mx, mz = fx * sx, fz * sz
+    width, depth = (mz, mx) if turned else (mx, mz)
+    return width, depth, sy, {"x": round(sx, 4), "y": round(sy, 4), "z": round(sz, 4)}
 
 
 _WOODEN = {"table", "round_table", "coffee_table", "side_table", "console", "desk", "nightstand", "dresser",
@@ -1815,14 +1976,13 @@ _WOODEN = {"table", "round_table", "coffee_table", "side_table", "console", "des
 
 
 def _colors(item: dict, piece: Piece) -> tuple:
-    """The colors a piece is drawn in, as a hashable tuple: ``main`` (upholstery,
-    bedding, cabinets) and ``wood`` (frames, legs, tabletops)."""
+    """The colours a piece is drawn in, as a sorted, hashable tuple of ``(name, hex)``:
+    ``main`` (upholstery, bedding, cabinets), ``wood`` (frames, legs, tabletops), and a
+    countertop's ``top`` or a vanity's ``wood_cab`` where it has one."""
     named = _color_word(item.get("name")) if item.get("name") else None
     wood = item.get("wood") or WOOD
     main = item.get("color") or named or piece.color
-    wooden = piece.builder in _WOODEN
-    if wooden:
-        # A wooden piece's color is its wood (a "white dresser" is painted white).
+    if piece.builder in _WOODEN:
         wood = item.get("color") or named or item.get("wood") or piece.color
     colors = {"main": main, "wood": wood}
     if item.get("top"):
@@ -1832,25 +1992,83 @@ def _colors(item: dict, piece: Piece) -> tuple:
     return tuple(sorted(colors.items()))
 
 
+# Which style colour each kind of piece takes as its own (room_style_service.FIELDS).
+_STYLE_COLOR = {"sofa": "upholstery", "sectional": "upholstery", "office_chair": "upholstery",
+                "armchair": "accent", "bed": "bedding", "rug": "rug", "vanity": "vanity"}
+
+
+def _generic(item: dict) -> bool:
+    """Whether an item's name only says what it is ("stove"), so a style's model may replace it."""
+    piece = PIECES[item["type"]]
+    return name_key(item.get("name")) in ("", name_key(item["type"]), name_key(piece.label))
+
+
+def _apply_style(item: dict, style: dict | None) -> dict:
+    """An item drawn in a saved room style.
+
+    Args:
+        item: A plan item.
+        style: A ``room_style_service.ready_styles`` entry, or None.
+
+    Returns:
+        A copy with the style's colour for its kind of piece and its wood finish (what
+        the plan says of the piece itself wins), a kitchen style's cabinetry on kitchen
+        pieces (``"kitchen"``, read by ``_style_options``), and the style's photo model
+        for a plain piece of a type it has one for.
+    """
+    if not style:
+        return item
+    builder = PIECES[item["type"]].builder
+    out = dict(item)
+    own = bool(item.get("color")) or bool(item.get("name") and _color_word(item["name"]))
+    if style.get("room_type") == "kitchen" and builder in _KITCHEN:
+        out["kitchen"] = style
+        if builder in ("counter", "island") and style.get("cabinet") and not own:
+            out["color"] = style["cabinet"]
+        if style.get("top"):
+            out.setdefault("top", style["top"])
+    color = style.get(_STYLE_COLOR.get(builder, ""))
+    if color and not own:
+        out["color"] = color
+    if style.get("wood") and not item.get("wood") and not (own and builder in _WOODEN):
+        out["wood"] = style["wood"]
+    model_id = (style.get("models") or {}).get(item["type"])
+    if model_id and _generic(item) and "model_id" not in item:
+        out["model_id"] = model_id
+    return out
+
+
+def _style_options(item: dict) -> tuple:
+    """What a kitchen style changes in a piece's mesh, as mesh options (also its cache key)."""
+    st = item.get("kitchen")
+    if not st:
+        return ()
+    splash = st.get("backsplash") or "none"
+    return (("door", st.get("door") or "flat"), ("glass", st.get("uppers") == "glass"),
+            ("handle", st.get("handle") or STEEL), ("crown", bool(st.get("crown"))), ("fleck", st.get("fleck") or ""),
+            ("splash", splash if splash != "none" else ""),
+            ("splash_color", (st.get("backsplash_color") or "#d9d6cf") if splash != "none" else ""))
+
+
 # --- Building it ------------------------------------------------------------------
 
 class Furnishing:
-    """Collects the furniture of a house: shared meshes with their instances, the
-    photo models, and notes about what did not fit."""
+    """Collects the furniture of a house: shared meshes with their instances, the photo
+    models, and notes about what did not fit."""
 
-    def __init__(self, models: list[dict] | None, styles: list[dict] | None = None,
-                 room_styles: list[dict] | None = None):
+    def __init__(self, models: list[dict] | None, styles: list[dict] | None = None):
+        """Start with the ready photo ``models`` (kind "furniture") and the saved room ``styles``."""
         self.meshes: dict[str, dict] = {}
         self.pieces: list[dict] = []
         self.models: list[dict] = []
         self.photo_models = models or []
         self.styles = styles or []
-        self.room_styles = room_styles or []
-        self.room_name = ""  # the room being furnished, for each piece's ``ref``
+        self.room_name = ""
         self.notes: list[str] = []
         self.triangles = 0
 
     def _mesh_id(self, builder: str, W: float, D: float, H: float, colors: tuple, options: tuple) -> str:
+        """The key of the shared mesh for a piece drawn this way, building it the first time."""
         W, D, H = round(W, 2), round(D, 2), round(H, 2)
         key = f"{builder}-{int(W * 100)}x{int(D * 100)}x{int(H * 100)}-" + "-".join(
             v.lstrip("#") for _, v in colors) + "".join(
@@ -1861,7 +2079,9 @@ class Furnishing:
             self.triangles += mesh.triangles
         return key
 
-    def _photo_model(self, item: dict) -> dict | None:
+    def photo_model(self, item: dict) -> dict | None:
+        """The ready photo model an item is drawn with: the one its ``model_id`` names, else
+        the one whose name its name is or contains (the longest), else None."""
         if not self.photo_models:
             return None
         if "model_id" in item:
@@ -1869,52 +2089,53 @@ class Furnishing:
         key = name_key(item.get("name"))
         if not key:
             return None
-        # "my office desk" is the "Office desk" model; the longest name that fits wins.
         return next((m for m in self.photo_models if name_key(m["name"]) == key), None) or max(
-            (m for m in self.photo_models if name_key(m["name"]) and re.search(rf"\b{re.escape(name_key(m['name']))}\b", key)),
+            (m for m in self.photo_models
+             if name_key(m["name"]) and re.search(rf"\b{re.escape(name_key(m['name']))}\b", key)),
             key=lambda m: len(name_key(m["name"])), default=None)
 
-    def kitchen_style(self, name: Any) -> dict | None:
-        """The saved kitchen style ``name`` calls for ("farmhouse" is "Farmhouse kitchen")."""
-        key = name_key(name)
-        if not key or not self.styles:
-            return None
-        return next((s for s in self.styles if name_key(s["name"]) == key), None) or max(
-            (s for s in self.styles if name_key(s["name"]) and (
-                re.search(rf"\b{re.escape(name_key(s['name']))}\b", key) or re.search(rf"\b{re.escape(key)}\b", name_key(s["name"])))),
-            key=lambda s: len(name_key(s["name"])), default=None)
-
-    def room_style(self, name: Any) -> dict | None:
-        """The saved room style ``name`` calls for, by its exact name (any case or spacing)."""
-        key = name_key(name)
-        return next((s for s in self.room_styles if key and name_key(s["name"]) == key), None)
+    def style(self, name: Any) -> dict | None:
+        """The saved room style ``name`` calls for (``style_names.find_style``)."""
+        return find_style(self.styles, name)
 
     def add(self, room_id: int, item: dict, piece: Piece, W: float, D: float, H: float,
-            cx: float, cz: float, yaw: float, options: tuple = (), photo: bool = True):
+            cx: float, cz: float, yaw: float, options: tuple = (), photo: bool = True,
+            group: str | None = None) -> None:
+        """Add one placed piece to the house's furniture.
+
+        Args:
+            room_id: The room's id in the geometry.
+            item: Its plan item (``_i`` is its index in the room's list, for its ``ref``).
+            piece: Its catalogue piece.
+            W, D, H: Its size, metres (for a photo model, ``_model_dims``'s).
+            cx, cz, yaw: Where it stands, metres and degrees.
+            options: What its mesh is drawn with.
+            photo: False to draw it even when it has a photo model.
+            group: A key shared by a table and its chairs, so they move together.
+        """
         colors = _colors(item, piece)
-        out = {
+        out: dict[str, Any] = {
             "room": room_id,
             "type": item["type"],
             "position": {"x": round(cx, 3), "y": FLOOR_TOP, "z": round(cz, 3)},
             "yaw": round(yaw % 360, 1),
-            # For the dashboard's plan.
             "outline": _outline(cx, cz, W, D, yaw),
             "color": _rgb(dict(colors)["main" if piece.builder not in ("table", "round_table") else "wood"]),
         }
         if item.get("name"):
             out["name"] = item["name"]
+        if group:
+            out["group"] = group
         if "_i" in item:
-            # Which item of the plan this is, so the headset can move it (PUT .../furniture/move).
-            out["ref"] = {"room": self.room_name, "item": item["_i"], "width": round(W / FT_TO_M, 1),
-                          "depth": round(D / FT_TO_M, 1), **({"auto": True} if item.get("auto") else {})}
-        model = self._photo_model(item) if photo else None
-        if model:
-            out.update({"model_id": model["id"], "url": model["url"], "scale": round(H, 3)})
-            if model.get("turn"):  # the way the photo was taken is not the piece's front
+            out["ref"] = {"room": self.room_name, "item": item["_i"], "width": round(W / FT_TO_M, 2),
+                          "depth": round(D / FT_TO_M, 2), **({"auto": True} if item.get("auto") else {})}
+        model = self.photo_model(item) if photo else None
+        if model and model.get("footprint"):
+            _, _, _, scale = _model_dims(model, item, piece, W, D, H)
+            out.update({"model_id": model["id"], "url": model["url"], "scale": scale, "name": model["name"]})
+            if model.get("turn"):
                 out["yaw"] = round((yaw + model["turn"]) % 360, 1)
-            if not item.get("height") and model.get("height_ft"):
-                out["scale"] = round(_m(model["height_ft"]), 3)
-            out["name"] = model["name"]
+                out["turn"] = model["turn"]
             self.models.append(out)
             return
         out["mesh"] = self._mesh_id(piece.builder, W, D, H, colors, options)
@@ -1922,32 +2143,36 @@ class Furnishing:
         self.pieces.append(out)
 
     def out(self) -> dict:
+        """``{"meshes", "pieces", "models"}`` as the geometry carries them."""
         return {"meshes": self.meshes, "pieces": self.pieces, "models": self.models}
 
 
 def _rgb(hex_color: str) -> dict:
+    """``"#rrggbb"`` as ``{"r", "g", "b"}`` from 0 to 1."""
     h = hex_color.lstrip("#")
     return {k: round(int(h[i:i + 2], 16) / 255, 3) for k, i in (("r", 0), ("g", 2), ("b", 4))}
 
 
 def _label(item: dict, piece: Piece) -> str:
+    """What to call an item in notes."""
     return item.get("name") or piece.label or item["type"]
 
 
 def _find(space: RoomSpace, *builders: str) -> Placed | None:
+    """The first piece placed in ``space`` drawn by one of ``builders``, or None."""
     return next((p for p in space.placed if p.piece.builder in builders), None)
 
 
 def _seat_split(n: int, ends_ok: bool = True) -> tuple[int, int]:
-    """Chairs per long side and at the ends: 4 → 2+2, 5 → 2+2+1, 6 → 2+2+2, 8 → 3+3+2;
-    without ``ends_ok`` (a long table in a narrow room) 6 → 3+3."""
+    """Chairs per long side and at the ends for ``n`` chairs: 4 → 2+2, 5 → 2+2+1,
+    6 → 2+2+2, 8 → 3+3+2; without ``ends_ok`` (a long table in a narrow room) 6 → 3+3."""
     ends = (0 if n % 2 == 0 else 1) if n <= 4 or not ends_ok else (2 if n % 2 == 0 else 1)
     return (n - ends) // 2, ends
 
 
 def _seat_layout(n: int, W: float, D: float, round_: bool, chair_d: float,
                  ends_ok: bool = True) -> list[tuple[float, float, float]]:
-    """Local (x, z, yaw) of ``n`` chairs round a table ``W`` × ``D`` (each facing it)."""
+    """Local ``(x, z, yaw)`` of ``n`` chairs ``chair_d`` deep round a ``W`` × ``D`` table, each facing it."""
     if n <= 0:
         return []
     tuck = 0.1
@@ -1971,7 +2196,8 @@ def _seat_layout(n: int, W: float, D: float, round_: bool, chair_d: float,
 
 def _table_size(item: dict, piece: Piece, W: float, D: float, seats: int,
                 ends_ok: bool = True) -> tuple[float, float]:
-    """A table long enough for its chairs (0.6 m each along a side)."""
+    """A table's ``(W, D)``, long enough for ``seats`` chairs (0.6 m each along a side);
+    a round one wide enough for them. The item's own width wins."""
     if piece.builder == "round_table" or "width" in item:
         if piece.builder == "round_table" and "width" not in item:
             W = D = max(W, min(1.8, 0.75 + 0.1 * seats))
@@ -1981,6 +2207,7 @@ def _table_size(item: dict, piece: Piece, W: float, D: float, seats: int,
 
 
 def _try_place(space: RoomSpace, placed: Placed, beside: Placed | None = None) -> bool:
+    """Add ``placed`` to the room when it fits (it may touch ``beside``); returns whether it did."""
     if space.fits(raw_box(placed), _wall_height(placed.piece, placed.H), (beside,) if beside else ()):
         space.placed.append(placed)
         return True
@@ -1990,7 +2217,9 @@ def _try_place(space: RoomSpace, placed: Placed, beside: Placed | None = None) -
 def _place_wall(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
                 prefer: list[str] | None = None, near: tuple[float, float] | None = None,
                 avoid: str | None = None) -> Placed | None:
-    """Against the wall with the longest free stretch (or one of ``prefer``)."""
+    """Place a piece against the wall with the longest free stretch, or the first of
+    ``prefer`` it fits on, as near ``near`` (a point) or the wall's middle as it can,
+    never on ``avoid``. Returns it placed, or None."""
     best: tuple | None = None
     sides = prefer or ["back", "left", "right", "front"]
     for rank, side in enumerate(sides):
@@ -2005,7 +2234,6 @@ def _place_wall(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, 
         else:
             target = (lo + hi) / 2
         t = min(spots, key=lambda s: abs(s - target))
-        # A preferred wall wins outright; otherwise the longest clear stretch does.
         score = (-rank if prefer else 0, _longest_run(spots), -abs(t - target))
         if best is None or score > best[0]:
             best = (score, side, t)
@@ -2021,6 +2249,7 @@ def _place_wall(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, 
 def _seated(item: dict, piece: Piece, W: float, D: float, H: float, cx: float, cz: float, yaw: float,
             seats: list[tuple[float, float, float]], chair: tuple[float, float, float],
             side: str | None = None) -> Placed:
+    """A table or island at (cx, cz, yaw) with chairs ``chair`` (W, D, H) at the local ``seats``."""
     cw, cd, ch = chair
     parts = []
     for lx, lz, lyaw in seats:
@@ -2031,8 +2260,9 @@ def _seated(item: dict, piece: Piece, W: float, D: float, H: float, cx: float, c
 
 def _place_center(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
                   seats: list[tuple[float, float, float]], chair: tuple[float, float, float]) -> Placed | None:
-    """In the middle of the room (or the free spot nearest it), long side along the
-    room's long side, with its chairs; its front toward ``facing`` if the plan gives one."""
+    """Place a piece and its chairs in the middle of the room (or the free spot nearest
+    it), its long side along the room's, its front toward ``facing`` when the plan gives
+    one. Returns it placed, or None."""
     room_w, room_d = space.size
     yaws = [0.0, 90.0] if room_w >= room_d else [90.0, 0.0]
     if W < D:
@@ -2059,11 +2289,11 @@ def _span(zone: tuple, side: str) -> tuple[float, float]:
 
 def _place_along(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float, side: str,
                  seats: list[tuple[float, float, float]], chair: tuple[float, float, float]) -> Placed | None:
-    """With its back on ``side`` (an island backing onto a wall, or onto the open edge
-    of the next room), its chairs in front, as near the middle of that side as fits.
-    An opened-up wall on that side is not kept clear: the rest of it is the way through.
-    ``facing`` the same open side turns it round: its front at the edge and its chairs
-    out in the next room (stools on the family-room side of a kitchen island)."""
+    """Place an island with its back on ``side`` (a wall, or the open edge of the next
+    room) and its chairs in front, as near the middle of that side as fits. An
+    opened-up wall on that side is not kept clear: the rest of it is the way through.
+    ``facing`` the same open side turns it round, its chairs out in the next room.
+    Returns it placed, or None."""
     lo, hi = space.side_span(side)
     mid, step = (lo + hi) / 2, 0.05
     n = int((hi - lo) / 2 / step) + 1
@@ -2081,8 +2311,6 @@ def _place_along(space: RoomSpace, item: dict, piece: Piece, W: float, D: float,
                 if _try_place(space, placed):
                     return placed
                 continue
-            # The chairs go through the opening, so all of it must be open; only
-            # the island itself has to fit in this room.
             if not any(_span(z, side)[0] <= t - W / 2 + _EPS and t + W / 2 <= _span(z, side)[1] + _EPS
                        for z in open_zones):
                 continue
@@ -2097,7 +2325,7 @@ def _place_along(space: RoomSpace, item: dict, piece: Piece, W: float, D: float,
 
 def _place_beside(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
                   anchor: Placed, offsets: list[tuple[float, float, float]]) -> Placed | None:
-    """At one of ``offsets`` (local x, z, yaw) of ``anchor``."""
+    """Place a piece at the first of ``offsets`` (local x, z, yaw of ``anchor``) where it fits; or None."""
     for lx, lz, lyaw in offsets:
         dx, dz = _turn(anchor.yaw, lx, lz)
         placed = Placed(item, piece, W, D, H, anchor.cx + dx, anchor.cz + dz, anchor.yaw + lyaw, anchor.side)
@@ -2108,6 +2336,7 @@ def _place_beside(space: RoomSpace, item: dict, piece: Piece, W: float, D: float
 
 def _place_corner(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
                   near: tuple[float, float] | None = None) -> Placed | None:
+    """Place a piece in the first free corner (the one nearest ``near`` first); or None."""
     corners = [
         (space.x0, space.z0, 1, 1), (space.x1, space.z0, -1, 1),
         (space.x0, space.z1, 1, -1), (space.x1, space.z1, -1, -1),
@@ -2123,15 +2352,13 @@ def _place_corner(space: RoomSpace, item: dict, piece: Piece, W: float, D: float
     return None
 
 
-_FACING = {"front": (0, -1), "back": (0, 1), "left": (-1, 0), "right": (1, 0)}
-
-
 def _place_exact(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float) -> Placed:
-    """Where the plan says (feet from the room's front-left corner), kept inside the room."""
+    """Place a piece where the plan says (``x``/``z``, feet from the room's front-left
+    corner to its centre), kept inside the room: turned ``rotation`` degrees when given,
+    else toward ``facing`` or the middle of the room. Always returns it placed."""
     r = space.rect
     cx, cz = r["x0"] + _m(item["x"]), r["z0"] + _m(item["z"])
     if "rotation" in item:
-        # Turned any way (as it was left after being grabbed and moved).
         x0, x1, z0, z1 = _aabb(cx, cz, W, D, item["rotation"])
         cx += max(0.0, space.x0 - x0) - max(0.0, x1 - space.x1)
         cz += max(0.0, space.z0 - z0) - max(0.0, z1 - space.z1)
@@ -2142,10 +2369,8 @@ def _place_exact(space: RoomSpace, item: dict, piece: Piece, W: float, D: float,
     if facing:
         fx, fz = _FACING[facing]
     else:
-        # Toward the middle of the room, along whichever axis is further off.
         mx, mz = (space.x0 + space.x1) / 2 - cx, (space.z0 + space.z1) / 2 - cz
         fx, fz = ((1 if mx > 0 else -1), 0) if abs(mx) > abs(mz) else (0, (1 if mz > 0 else -1))
-    # Facing left or right the piece lies across: its width runs along z.
     ex, ez = (D, W) if fx else (W, D)
     cx = min(max(cx, space.x0 + ex / 2), space.x1 - ex / 2)
     cz = min(max(cz, space.z0 + ez / 2), space.z1 - ez / 2)
@@ -2156,9 +2381,9 @@ def _place_exact(space: RoomSpace, item: dict, piece: Piece, W: float, D: float,
 
 def _counter_options(space: RoomSpace, side: str, cx: float, cz: float, W: float, item: dict,
                      items: list[dict] = ()) -> tuple:
-    """A kitchen run: a sink (one per room), a range on a long run unless the room has
-    a stove of its own, the fridge when it was furnished automatically, wall cabinets
-    where no window is in the way."""
+    """What a counter run ``W`` long on ``side`` is drawn with: a sink (one per room), a
+    range on a long run unless the room has a stove, the fridge when it was furnished
+    automatically, wall cabinets where no window is in the way. What the item says wins."""
     along_x = side in ("front", "back")
     lo, hi = (cx - W / 2, cx + W / 2) if along_x else (cz - W / 2, cz + W / 2)
     on_wall = {
@@ -2175,335 +2400,377 @@ def _counter_options(space: RoomSpace, side: str, cx: float, cz: float, W: float
     run = W - (0.9 if fridge else 0)
     stove = any(PIECES[it["type"]].builder == "stove" for it in items)
     sink = not any(p.piece.builder in ("counter", "island") and dict(p.options).get("sink") for p in space.placed)
-    # What the plan says wins over what a kitchen usually has.
     return (("fridge", fridge), ("range", item.get("range", run >= 2.0 and not stove) and run >= 1.0),
             ("sink", item.get("sink", sink) and run >= 1.0), ("upper", item.get("uppers", not window)))
 
 
-def _styled(item: dict, style: dict | None) -> dict:
-    """A piece in a kitchen drawn in a saved kitchen style: kitchen pieces take its
-    cabinet and countertop colours (a colour of its own wins), and any plain piece of a
-    type the style has a photo model for (stove, fridge, dishwasher, kitchen table…) is
-    that model."""
-    builder = PIECES[item["type"]].builder
-    if not style:
-        return item
-    out = {**item, "kitchen": style} if builder in _KITCHEN else dict(item)
-    if builder in ("counter", "island"):
-        out.setdefault("color", style["cabinet"])
-    if builder in _KITCHEN:
-        out.setdefault("top", style["top"])
-    model_id = (style.get("models") or {}).get(item["type"]) or style.get(f"{builder}_model_id")
-    # A name that only says what it is ("stove": the AI names pieces so) is no name of a model.
-    generic = name_key(item.get("name")) in ("", name_key(item["type"]), name_key(PIECES[item["type"]].label))
-    if model_id and generic and "model_id" not in item:
-        out["model_id"] = model_id
-    return out
-
-
-# Which room-style colour each piece takes as its own (room_style_service).
-_ROOM_STYLE_COLOR = {"sofa": "upholstery", "sectional": "upholstery", "office_chair": "upholstery",
-                     "armchair": "accent", "bed": "bedding", "rug": "rug", "vanity": "vanity"}
-
-
-def _room_styled(item: dict, style: dict | None) -> dict:
-    """A piece in a saved room style: the style's colour for its kind of piece and its
-    wood finish, and a plain piece of a type the style has a photo model for is that
-    model. What the plan says of the piece itself ("a navy sofa", "my oak desk") wins."""
-    builder = PIECES[item["type"]].builder
-    if not style or builder in _KITCHEN:
-        return item
-    out = dict(item)
-    own = bool(item.get("color")) or bool(item.get("name") and _color_word(item["name"]))
-    color = style.get(_ROOM_STYLE_COLOR.get(builder, ""))
-    if color and not own:
-        out["color"] = color
-    if style.get("wood") and not item.get("wood") and not (own and builder in _WOODEN):
-        out["wood"] = style["wood"]
-    model_id = (style.get("models") or {}).get(item["type"])
-    generic = name_key(item.get("name")) in ("", name_key(item["type"]), name_key(PIECES[item["type"]].label))
-    if model_id and generic and "model_id" not in item:
-        out["model_id"] = model_id
-    return out
-
-
-def _style_options(item: dict) -> tuple:
-    """What a kitchen style changes in a piece's mesh (also its cache key)."""
-    st = item.get("kitchen")
-    if not st:
-        return ()
-    return (("door", st["door"]), ("glass", st["uppers"] == "glass"), ("handle", st["handle"]),
-            ("crown", bool(st["crown"])), ("fleck", st.get("fleck") or ""),
-            ("splash", st["backsplash"] if st["backsplash"] != "none" else ""),
-            ("splash_color", st["backsplash_color"] if st["backsplash"] != "none" else ""))
-
-
-def _model_size(model: dict, item: dict, H: float) -> tuple[float, float, float]:
-    """A photo model's real width, depth and height (metres), turned as it is placed."""
-    h = _m(item["height"]) if "height" in item else _m(model["height_ft"]) if model.get("height_ft") else H
-    mx, mz = (v * h for v in model["footprint"])
-    return (mz, mx, h) if model.get("turn") in (90, 270) else (mx, mz, h)
-
-
-def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict], room_style: dict | None = None):
-    """Place ``items`` in ``space`` and add them to ``f``; ``room_style`` is the saved
-    room style the room is drawn in (``f.room_style``)."""
-    # One kitchen style for the room: the first piece that names one.
-    style = next((st for st in (f.kitchen_style(it.get("style")) for it in items if it.get("style")) if st), None)
-    items = [_room_styled(_styled(it, style), room_style) for it in items]
-    expanded: list[dict] = []
-    for item in items:
-        for _ in range(item.get("count", 1) if PIECES[item["type"]].builder not in ("stool",) else 1):
-            expanded.append(item)
-    run_built = any("corner" in it or "between" in it for it in expanded)
-    order = sorted(
-        range(len(expanded)),
-        key=lambda i: (0 if "x" in expanded[i] else 1,
-                       # Pieces in a corner first (the runs butt against them), then counters between two
-                       # pieces, then (in such a kitchen) the other counters, which take what is left, and
-                       # the island in the floor the runs leave.
-                       0 if "corner" in expanded[i] else 2 if "between" in expanded[i]
-                       else 3 if run_built and PIECES[expanded[i]["type"]].builder == "counter"
-                       else 4 if run_built and PIECES[expanded[i]["type"]].builder == "island" else 1,
-                       _ORDER.get(PIECES[expanded[i]["type"]].place, 0) if not expanded[i].get("place") else 0, i),
-    )
-    for i in order:
-        item = expanded[i]
-        piece = PIECES[item["type"]]
-        W, D, H = _size(item, piece, space)
-        model = f._photo_model(item)
-        if model and model.get("footprint") and "width" not in item and "depth" not in item:
-            # A photo model takes the space it really fills, not the drawn piece's.
-            W, D, _ = _model_size(model, item, H)
-        label = _label(item, piece)
-        place = item.get("place") or piece.place
-        if place == "center" and piece.builder in _WALL_BUILDERS:
-            place = piece.place  # a sofa or a bed "in the middle of the room" still has its back to a wall
-        sofa = _find(space, "sofa", "sectional")
-        placed: Placed | None = None
-        options: tuple = ()
-        drawn = False  # a corner stove's cabinet, drawn round its photo model
-        seats = item.get("seats", piece.seats)
-
-        if piece.builder == "counter" and "x" not in item:
-            if item.get("between"):
-                placed = _place_between(space, item, piece, D, H)
-                if placed is None:
-                    a, b = (PIECES[k].label or k for k in item["between"])
-                    f.notes.append(f"No room for a counter between the {a} and the {b} in {space.name}")
-                    continue
-            else:
-                prefer = item.get("place") if item.get("place") in _SIDES else None
-                placed = _place_counter(space, item, piece, D, H, prefer) if prefer or not run_built else None
-                if placed is None and run_built:
-                    # "Cabinets on the other side of the fridge": on along the walls the run stands on,
-                    # then (none named) any wall.
-                    # The AI's guess at a length gives way to what is there.
-                    loose = {k: v for k, v in item.items() if k != "width"}
-                    for side in dict.fromkeys(p.side for p in space.placed if p.piece.builder in _RUN and p.side):
-                        if side != prefer and (placed := _place_counter(space, item, piece, D, H, side)
-                                               or _place_counter(space, loose, piece, D, H, side)):
-                            break
-                    if placed is None and not prefer:
-                        placed = _place_counter(space, item, piece, D, H)
-                if placed is None and prefer and any(
-                        p.piece.builder == "counter" and p.side == prefer for p in space.placed):
-                    continue  # that wall has its counter already (one between two pieces)
-        elif piece.builder == "stove" and item.get("corner") and "x" not in item:
-            # A photo model of the range: the corner is cut to its width.
-            range_w = min(1.0, max(0.6, _model_size(model, item, H)[0])) if model and model.get("footprint") else RANGE_W
-            placed = _place_corner_stove(space, item, piece, H, range_w)
-            if placed is None:
-                f.notes.append(f"No free corner for the stove in {space.name}")
-                continue
-            if placed.corner != item["corner"] and item["corner"] != "any":
-                f.notes.append(f"The {item['corner']} corner of {space.name} is blocked: the stove is in the "
-                               f"{placed.corner} corner")
-        elif piece.builder in ("table", "round_table", "island"):
-            W0, D0 = W, D
-            round_ = piece.builder == "round_table"
-            chair_piece = PIECES["bar stool" if piece.builder == "island" else "dining chair"]
-            cw, cd, ch = (_m(chair_piece.width), _m(chair_piece.depth), _m(chair_piece.height))
-            # Every way of seating them, most chairs first: with chairs at the ends,
-            # then all along the sides (a longer table for a narrower room).
-            tries = []
-            for n in range(seats, -1, -2) if seats else [0]:
-                for ends_ok in ((True, False) if n >= 5 and not round_ else (True,)):
-                    if piece.builder == "island":
-                        layout = [(-W0 / 2 + W0 * (k + 0.5) / n, D0 / 2 + cd / 2 - 0.05, 180.0) for k in range(n)]
-                        tries.append((W0, D0, layout))
-                    else:
-                        tw, td = _table_size(item, piece, W0, D0, n, ends_ok)
-                        tries.append((tw, td, _seat_layout(n, tw, td, round_, cd, ends_ok)))
-            for W, D, layout in tries:
-                if "x" in item:
-                    placed = _place_exact(space, item, piece, W, D, H)
-                    parts = []
-                    for lx, lz, lyaw in layout:
-                        dx, dz = _turn(placed.yaw, lx, lz)
-                        parts.append((placed.cx + dx, placed.cz + dz, cw, cd, placed.yaw + lyaw))
-                    placed.parts = tuple(parts)
-                elif piece.builder == "island" and place in _SIDES:
-                    placed = _place_along(space, item, piece, W, D, H, place, layout, (cw, cd, ch))
-                else:
-                    placed = _place_center(space, item, piece, W, D, H, layout, (cw, cd, ch))
-                if placed:
-                    break
-            if placed and len(placed.parts) < item.get("seats", piece.seats) and not item.get("auto"):
-                f.notes.append(f"Only {len(placed.parts)} chairs fit round the {label} in {space.name}")
-            if placed:
-                chair_item = {"type": chair_piece_name(piece)}
-                if item.get("wood") or item.get("color"):
-                    chair_item["wood"] = item.get("wood") or item.get("color")
-                for cx, cz, _, _, cyaw in placed.parts:
-                    f.add(room_id, chair_item, chair_piece, cw, cd, ch, cx, cz, cyaw)
-        elif "x" in item:
-            placed = _place_exact(space, item, piece, W, D, H)
-        elif run_built and (not item.get("place") or any(
-                "width" in it and item["type"] in (it.get("between") or []) for it in items)) and (
-                placed := _run_end(space, item, piece, W, D, H, items)):
-            pass  # an end of a counter run (where a "between" counter with a width puts it)
-        elif piece.builder == "bed" and "width" not in item:
-            # The size asked for, else the next one down that fits.
-            want = item.get("size") or ("queen" if W > 1.2 else "twin")
-            steps = ["king", "queen", "full", "twin"]
-            smaller = [s_ for s_ in steps if BED_SIZES[s_][0] < BED_SIZES[want][0]]
-            for size in [want] + smaller:
-                W, D = (_m(v) for v in BED_SIZES[size])
-                placed = _place_wall(space, item, piece, W, D, H, prefer=[place] if place in _SIDES else None)
-                if placed:
-                    if size != want and not item.get("auto"):
-                        f.notes.append(f"A {want} bed doesn't fit in {space.name}, so it has a {size}")
-                    break
-        elif item.get("corner") in _CORNERS:
-            sides = item["corner"].split("-")
-            point = (space.x0 if "left" in sides else space.x1, space.z0 if "front" in sides else space.z1)
-            prefer = [place] + [s_ for s_ in sides if s_ != place] if place in sides else sides
-            placed = _place_wall(space, item, piece, W, D, H, prefer=prefer, near=point)
-            if placed:
-                placed.corner = item["corner"]
-        elif place in _SIDES:
-            placed = _place_wall(space, item, piece, W, D, H, prefer=[place])
-        elif place == "center":
-            placed = _place_center(space, item, piece, W, D, H, [], (0, 0, 0))
-        elif place == "corner" or piece.place == "corner":
-            near = (sofa.cx, sofa.cz) if sofa and piece.builder == "lamp" else None
-            placed = _place_corner(space, item, piece, W, D, H, near)
-        elif piece.place == "beside_bed":
-            bed = _find(space, "bed", "crib")
-            if bed:
-                off = bed.W / 2 + 0.05 + W / 2
-                back = -bed.D / 2 + D / 2 + 0.02
-                placed = _place_beside(space, item, piece, W, D, H, bed, [(-off, back, 0), (off, back, 0)])
-        elif piece.place == "front_of_sofa" and sofa:
-            if sofa.piece.builder == "sectional":
-                main_d = min(1.0, sofa.D * 0.48)
-                lz = -sofa.D / 2 + main_d + 0.45 + D / 2
-                cw = min(1.0, sofa.W * 0.38)
-                offsets = [(-cw / 2, lz, 0)]
-            else:
-                offsets = [(0, sofa.D / 2 + 0.45 + D / 2, 0), (0, sofa.D / 2 + 0.35 + D / 2, 0)]
-            placed = _place_beside(space, item, piece, W, D, H, sofa, offsets)
-        elif piece.place == "beside_sofa" and sofa:
-            off = sofa.W / 2 + 0.05 + W / 2
-            placed = _place_beside(space, item, piece, W, D, H, sofa,
-                                   [(off, -sofa.D / 2 + D / 2, 0), (-off, -sofa.D / 2 + D / 2, 0)])
-        elif piece.place == "facing_sofa" and sofa:
-            table = _find(space, "coffee_table")
-            lz = sofa.D / 2 + 0.45 + (table.D / 2 if table else 0.3)
-            reach = (table.W / 2 if table else sofa.W / 2 - 0.3) + 0.45 + D / 2
-            placed = _place_beside(space, item, piece, W, D, H, sofa, [
-                (reach, lz, 90.0), (-reach, lz, -90.0),
-                (sofa.W / 2 + 0.3 + D / 2, lz + 0.3, 90.0), (-(sofa.W / 2 + 0.3 + D / 2), lz + 0.3, -90.0),
-            ])
-        elif piece.place == "opposite_sofa" and sofa and sofa.side:
-            placed = _place_wall(space, item, piece, W, D, H, prefer=[_OPPOSITE[sofa.side]],
-                                 near=(sofa.cx, sofa.cz))
-        elif piece.place == "front_of_desk":
-            desk = _find(space, "desk")
-            if desk:
-                placed = _place_beside(space, item, piece, W, D, H, desk, [(-0.15, desk.D / 2 + 0.05, 180.0)])
-        elif piece.place == "front_of_island":
-            island = _find(space, "island")
-            if island:
-                n = item.get("count", 3)
-                for k in range(n):
-                    lx = -island.W / 2 + island.W * (k + 0.5) / n
-                    stool = _place_beside(space, item, piece, W, D, H, island,
-                                          [(lx, island.D / 2 + D / 2 + 0.02, 180.0)])
-                    if stool:
-                        f.add(room_id, item, piece, W, D, H, stool.cx, stool.cz, stool.yaw)
-                continue
-        elif piece.place == "under":
-            anchor = _find(space, "coffee_table") or sofa or _find(space, "bed")
-            if anchor and anchor.piece.builder == "bed":
-                W, D = min(W, anchor.W + 1.0), min(D, anchor.D * 0.75)
-                dx, dz = _turn(anchor.yaw, 0, anchor.D * 0.2)
-                cx, cz, yaw = anchor.cx + dx, anchor.cz + dz, anchor.yaw
-            elif anchor:
-                if anchor.piece.builder in ("sofa", "sectional"):
-                    dx, dz = _turn(anchor.yaw, 0, anchor.D / 2 + 0.6)
-                    cx, cz = anchor.cx + dx, anchor.cz + dz
-                else:
-                    cx, cz = anchor.cx, anchor.cz
-                yaw = anchor.yaw
-            else:
-                cx, cz, yaw = (space.x0 + space.x1) / 2, (space.z0 + space.z1) / 2, 0.0
-            x0, x1, z0, z1 = _aabb(cx, cz, W, D, yaw)
-            cx += max(0, space.x0 + 0.1 - x0) - max(0, x1 - space.x1 + 0.1)
-            cz += max(0, space.z0 + 0.1 - z0) - max(0, z1 - space.z1 + 0.1)
-            placed = Placed(item, piece, W, D, H, cx, cz, yaw)
-            space.placed.append(placed)
-
-        if placed is None and run_built and piece.builder in _RUN:
-            placed = _run_end(space, item, piece, W, D, H, items)  # the wall asked for is full
-        if placed is None and piece.builder not in ("counter", "table", "round_table", "island", "rug"):
-            # Whatever it was meant to go with is missing or in the way: any free wall.
-            placed = _place_wall(space, item, piece, W, D, H)
-            if placed is None and piece.builder not in _WALL_BUILDERS:
-                placed = _place_center(space, item, piece, W, D, H, [], (0, 0, 0))
-        if placed is None and item.get("auto") and piece.builder == "bathtub":
-            # Furnished automatically: a shower where a tub won't go.
-            piece, item = PIECES["shower"], {"type": "shower", "auto": True}
-            W, D, H = _size(item, piece, space)
-            placed = _place_corner(space, item, piece, W, D, H)
-        if placed is None:
-            if not item.get("auto"):  # nobody asked for what auto furnishing leaves out
-                f.notes.append(f"No room for the {label} in {space.name}")
-            continue
-        if piece.builder == "counter":
-            options = _counter_options(space, placed.side or "back", placed.cx, placed.cz, placed.W, item, items)
-        elif piece.builder == "stove" and item.get("corner"):
-            counter = next((it for it in items if PIECES[it["type"]].builder == "counter"), {"type": "counter"})
-            options = (("corner", True), ("cabinet", item.get("color") or dict(_colors(counter, PIECES["counter"]))["main"]))
-            if model and model.get("footprint"):
-                mw, md, mh = _model_size(model, item, H)
-                lx, lz, (fx, fz) = corner_stove_spot(placed.W, md)
-                dx, dz = _turn(placed.yaw, lx, lz)
-                f.add(room_id, item, piece, mw, md, mh, placed.cx + dx, placed.cz + dz,
-                      yaw_facing(*_turn(placed.yaw, fx, fz)))
-                options += (("range_w", f"{range_w:.2f}"), ("model", True), ("upper_from", f"{mh:.2f}"))
-                drawn = True
-        elif piece.builder == "potted_plant":
-            species = find_species(item.get("name"))
-            options = (("species", species),) if species else ()
-        if piece.builder == "island" and item.get("sink"):
-            options = (("sink", True),)
-        if piece.builder in ("counter", "island", "stove"):
-            options += _style_options(item)
-        placed.options = options
-        f.add(room_id, item, piece, placed.W, placed.D, placed.H, placed.cx, placed.cz, placed.yaw, options,
-              photo=not drawn)
-
-
 def chair_piece_name(piece: Piece) -> str:
-    return "bar stool" if piece.builder == "island" else "dining chair"
+    """The seating that comes with a table or an island: "dining chair" or "bar stool"."""
+    return _SEATING.get(piece.builder, "dining chair")
+
+
+def _seat_with_tables(items: list[dict], style: dict | None) -> tuple[list[dict], dict[int, dict]]:
+    """Take the dining chairs and bar stools listed in a room as the chairs of its table
+    and the stools of its island (so a style's chairs are seated, not lined up along a wall).
+
+    Args:
+        items: The room's items, styled, each with its ``_i``.
+        style: The room's style, for the chairs of a table that lists none.
+
+    Returns:
+        ``(items, chairs)``: the items without the seating taken, each table's ``seats``
+        raised to the chairs taken; and, by the table's ``_i``, the item its chairs are
+        drawn as.
+    """
+    out = [dict(i) for i in items]
+    chairs: dict[int, dict] = {}
+    for builder, seat_type in _SEATING.items():
+        tables = [i for i in out if PIECES[i["type"]].builder == builder and "_i" in i]
+        if not tables:
+            continue
+        listed = [i for i in out if i["type"] == seat_type]
+        if listed:
+            out = [i for i in out if i["type"] != seat_type]
+            count = sum(i.get("count", 1) for i in listed)
+            tables[0]["seats"] = min(MAX_SEATS, max(tables[0].get("seats", PIECES[tables[0]["type"]].seats), count))
+        base = {k: v for k, v in (listed[0] if listed else _apply_style({"type": seat_type}, style)).items()
+                if k not in ("count", "_i", "x", "z", "rotation", "place", "corner", "facing", "auto")}
+        for table in tables:
+            chair = dict(base)
+            if not chair.get("wood") and not chair.get("color") and (table.get("wood") or table.get("color")):
+                chair["wood"] = table.get("wood") or table.get("color")
+            chairs[table["_i"]] = chair
+    return out, chairs
+
+
+@dataclass
+class _Attempt:
+    """The outcome of trying to place one item."""
+
+    placed: Placed | None
+    notes: list[str]
+    W: float = 0.0
+    D: float = 0.0
+    H: float = 0.0
+    chair: tuple | None = None  # (item, piece, W, D, H) of its chairs
+    range_w: float = RANGE_W
+    skip: bool = False  # not placed, and nothing to say about it
+
+
+def _sized(f: Furnishing, item: dict, piece: Piece, W: float, D: float, H: float) -> tuple[float, float, float]:
+    """``(W, D, H)`` of an item as drawn: a photo model's size when it has one, else as given."""
+    model = f.photo_model(item)
+    if model and model.get("footprint"):
+        return _model_dims(model, item, piece, W, D, H)[:3]
+    return W, D, H
+
+
+def _place_seated(f: Furnishing, space: RoomSpace, item: dict, piece: Piece, H: float, place: str,
+                  chair_item: dict) -> _Attempt:
+    """Place a table or island with as many of its ``seats`` as fit round it (most first,
+    a narrow room trying them all along the sides), its chairs drawn as ``chair_item``."""
+    seats = item.get("seats", piece.seats)
+    round_ = piece.builder == "round_table"
+    chair_piece = PIECES[chair_item["type"]]
+    cw, cd, ch = _sized(f, chair_item, chair_piece, _m(chair_piece.width), _m(chair_piece.depth),
+                        _m(chair_piece.height))
+    W0, D0, _ = _size(item, piece, space)
+    tries = []
+    for n in range(seats, -1, -2) if seats else [0]:
+        for ends_ok in ((True, False) if n >= 5 and not round_ else (True,)):
+            if piece.builder == "island":
+                W, D, Hm = _sized(f, item, piece, W0, D0, H)
+                layout = [(-W / 2 + W * (k + 0.5) / n, D / 2 + cd / 2 - 0.05, 180.0) for k in range(n)]
+            else:
+                W, D, Hm = _sized(f, item, piece, *_table_size(item, piece, W0, D0, n, ends_ok), H)
+                layout = _seat_layout(n, W, D, round_, cd, ends_ok)
+            tries.append((W, D, Hm, layout))
+    placed = None
+    for W, D, Hm, layout in tries:
+        if "x" in item:
+            placed = _place_exact(space, item, piece, W, D, Hm)
+            placed.parts = tuple(
+                (placed.cx + dx, placed.cz + dz, cw, cd, placed.yaw + lyaw)
+                for lx, lz, lyaw in layout for dx, dz in [_turn(placed.yaw, lx, lz)])
+        elif piece.builder == "island" and place in _SIDES:
+            placed = _place_along(space, item, piece, W, D, Hm, place, layout, (cw, cd, ch))
+        else:
+            placed = _place_center(space, item, piece, W, D, Hm, layout, (cw, cd, ch))
+        if placed:
+            break
+    notes = []
+    if placed and len(placed.parts) < seats and not item.get("auto"):
+        notes.append(f"Only {len(placed.parts)} chairs fit round the {_label(item, piece)} in {space.name}")
+    if placed is None:
+        return _Attempt(None, notes)
+    return _Attempt(placed, notes, placed.W, placed.D, placed.H, chair=(chair_item, chair_piece, cw, cd, ch))
+
+
+def _place_item(f: Furnishing, space: RoomSpace, item: dict, items: list[dict], run_built: bool,
+                chairs: dict[int, dict]) -> _Attempt:
+    """Try to place one item in ``space``.
+
+    Args:
+        f: The furnishing (photo models, for sizes).
+        space: The room.
+        item: The item (one of a ``count``).
+        items: Every item of the room, for kitchen runs (``between``) and stoves.
+        run_built: Whether the room's kitchen is built as runs (a corner or between piece).
+        chairs: By table ``_i``, the item its chairs are drawn as.
+
+    Returns:
+        An ``_Attempt``: the piece placed (None when it did not fit), notes about it,
+        its drawn size and, for a table or island, its chairs.
+    """
+    piece = PIECES[item["type"]]
+    W, D, H = _sized(f, item, piece, *_size(item, piece, space))
+    place = item.get("place") or piece.place
+    if place == "center" and piece.builder in _WALL_BUILDERS:
+        place = piece.place
+    sofa = _find(space, "sofa", "sectional")
+    placed: Placed | None = None
+    notes: list[str] = []
+
+    if piece.builder == "counter" and "x" not in item:
+        if item.get("between"):
+            placed = _place_between(space, item, piece, D, H)
+            if placed is None:
+                a, b = (PIECES[k].label or k for k in item["between"])
+                return _Attempt(None, [f"No room for a counter between the {a} and the {b} in {space.name}"])
+        else:
+            prefer = item.get("place") if item.get("place") in _SIDES else None
+            placed = _place_counter(space, item, piece, D, H, prefer) if prefer or not run_built else None
+            if placed is None and run_built:
+                loose = {k: v for k, v in item.items() if k != "width"}
+                for side in dict.fromkeys(p.side for p in space.placed if p.piece.builder in _RUN and p.side):
+                    if side != prefer and (placed := _place_counter(space, item, piece, D, H, side)
+                                           or _place_counter(space, loose, piece, D, H, side)):
+                        break
+                if placed is None and not prefer:
+                    placed = _place_counter(space, item, piece, D, H)
+            if placed is None and prefer and any(
+                    p.piece.builder == "counter" and p.side == prefer for p in space.placed):
+                return _Attempt(None, [], skip=True)
+        if placed is None:
+            return _Attempt(None, notes)
+        return _Attempt(placed, notes, placed.W, placed.D, placed.H)
+    if piece.builder == "stove" and item.get("corner") and "x" not in item:
+        model = f.photo_model(item)
+        range_w = min(1.0, max(0.6, W)) if model and model.get("footprint") else RANGE_W
+        placed = _place_corner_stove(space, item, piece, H, range_w)
+        if placed is None:
+            return _Attempt(None, [f"No free corner for the stove in {space.name}"])
+        if placed.corner != item["corner"] and item["corner"] != "any":
+            notes.append(f"The {item['corner']} corner of {space.name} is blocked: the stove is in the "
+                         f"{placed.corner} corner")
+        return _Attempt(placed, notes, W, D, H, range_w=range_w)
+    if piece.builder in _SEATING:
+        return _place_seated(f, space, item, piece, H, place, chairs.get(item.get("_i"), {"type": chair_piece_name(piece)}))
+
+    if "x" in item:
+        placed = _place_exact(space, item, piece, W, D, H)
+    elif run_built and (not item.get("place") or any(
+            "width" in it and item["type"] in (it.get("between") or []) for it in items)) and (
+            placed := _run_end(space, item, piece, W, D, H, items)):
+        pass
+    elif piece.builder == "bed" and "width" not in item:
+        want = item.get("size") or ("queen" if W > 1.2 else "twin")
+        smaller = [s for s in ("king", "queen", "full", "twin") if BED_SIZES[s][0] < BED_SIZES[want][0]]
+        for size in [want] + smaller:
+            W, D = (_m(v) for v in BED_SIZES[size])
+            placed = _place_wall(space, item, piece, W, D, H, prefer=[place] if place in _SIDES else None)
+            if placed:
+                if size != want and not item.get("auto"):
+                    notes.append(f"A {want} bed doesn't fit in {space.name}, so it has a {size}")
+                break
+    elif item.get("corner") in _CORNERS:
+        sides = item["corner"].split("-")
+        point = (space.x0 if "left" in sides else space.x1, space.z0 if "front" in sides else space.z1)
+        prefer = [place] + [s for s in sides if s != place] if place in sides else sides
+        placed = _place_wall(space, item, piece, W, D, H, prefer=prefer, near=point)
+        if placed:
+            placed.corner = item["corner"]
+    elif place in _SIDES:
+        placed = _place_wall(space, item, piece, W, D, H, prefer=[place])
+    elif place == "center":
+        placed = _place_center(space, item, piece, W, D, H, [], (0, 0, 0))
+    elif place == "corner" or piece.place == "corner":
+        near = (sofa.cx, sofa.cz) if sofa and piece.builder == "lamp" else None
+        placed = _place_corner(space, item, piece, W, D, H, near)
+    elif piece.place == "beside_bed":
+        bed = _find(space, "bed", "crib")
+        if bed:
+            off = bed.W / 2 + 0.05 + W / 2
+            back = -bed.D / 2 + D / 2 + 0.02
+            placed = _place_beside(space, item, piece, W, D, H, bed, [(-off, back, 0), (off, back, 0)])
+    elif piece.place == "front_of_sofa" and sofa:
+        if sofa.piece.builder == "sectional":
+            main_d = min(1.0, sofa.D * 0.48)
+            lz = -sofa.D / 2 + main_d + 0.45 + D / 2
+            offsets = [(-min(1.0, sofa.W * 0.38) / 2, lz, 0)]
+        else:
+            offsets = [(0, sofa.D / 2 + 0.45 + D / 2, 0), (0, sofa.D / 2 + 0.35 + D / 2, 0)]
+        placed = _place_beside(space, item, piece, W, D, H, sofa, offsets)
+    elif piece.place == "beside_sofa" and sofa:
+        off = sofa.W / 2 + 0.05 + W / 2
+        placed = _place_beside(space, item, piece, W, D, H, sofa,
+                               [(off, -sofa.D / 2 + D / 2, 0), (-off, -sofa.D / 2 + D / 2, 0)])
+    elif piece.place == "facing_sofa" and sofa:
+        table = _find(space, "coffee_table")
+        lz = sofa.D / 2 + 0.45 + (table.D / 2 if table else 0.3)
+        reach = (table.W / 2 if table else sofa.W / 2 - 0.3) + 0.45 + D / 2
+        placed = _place_beside(space, item, piece, W, D, H, sofa, [
+            (reach, lz, 90.0), (-reach, lz, -90.0),
+            (sofa.W / 2 + 0.3 + D / 2, lz + 0.3, 90.0), (-(sofa.W / 2 + 0.3 + D / 2), lz + 0.3, -90.0),
+        ])
+    elif piece.place == "opposite_sofa" and sofa and sofa.side:
+        placed = _place_wall(space, item, piece, W, D, H, prefer=[_OPPOSITE[sofa.side]], near=(sofa.cx, sofa.cz))
+    elif piece.place == "front_of_desk":
+        desk = _find(space, "desk")
+        if desk:
+            placed = _place_beside(space, item, piece, W, D, H, desk, [(-0.15, desk.D / 2 + 0.05, 180.0)])
+    elif piece.place == "under":
+        placed = _place_rug(space, item, piece, W, D, H, sofa)
+
+    if placed is None and run_built and piece.builder in _RUN:
+        placed = _run_end(space, item, piece, W, D, H, items)
+    if placed is None and piece.builder not in ("counter", "rug"):
+        placed = _place_wall(space, item, piece, W, D, H)
+        if placed is None and piece.builder not in _WALL_BUILDERS:
+            placed = _place_center(space, item, piece, W, D, H, [], (0, 0, 0))
+    if placed is None and item.get("auto") and piece.builder == "bathtub":
+        return _place_item(f, space, {"type": "shower", "auto": True}, items, run_built, chairs)
+    if placed is None:
+        return _Attempt(None, notes)
+    return _Attempt(placed, notes, placed.W, placed.D, placed.H)
+
+
+def _place_rug(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
+               sofa: Placed | None) -> Placed:
+    """Place a rug under the coffee table, in front of the sofa or under the foot of the
+    bed (in the middle of the room when there is none), kept off the walls. Always
+    returns it placed."""
+    anchor = _find(space, "coffee_table") or sofa or _find(space, "bed")
+    if anchor and anchor.piece.builder == "bed":
+        W, D = min(W, anchor.W + 1.0), min(D, anchor.D * 0.75)
+        dx, dz = _turn(anchor.yaw, 0, anchor.D * 0.2)
+        cx, cz, yaw = anchor.cx + dx, anchor.cz + dz, anchor.yaw
+    elif anchor:
+        if anchor.piece.builder in ("sofa", "sectional"):
+            dx, dz = _turn(anchor.yaw, 0, anchor.D / 2 + 0.6)
+            cx, cz = anchor.cx + dx, anchor.cz + dz
+        else:
+            cx, cz = anchor.cx, anchor.cz
+        yaw = anchor.yaw
+    else:
+        cx, cz, yaw = (space.x0 + space.x1) / 2, (space.z0 + space.z1) / 2, 0.0
+    x0, x1, z0, z1 = _aabb(cx, cz, W, D, yaw)
+    cx += max(0, space.x0 + 0.1 - x0) - max(0, x1 - space.x1 + 0.1)
+    cz += max(0, space.z0 + 0.1 - z0) - max(0, z1 - space.z1 + 0.1)
+    placed = Placed(item, piece, W, D, H, cx, cz, yaw)
+    space.placed.append(placed)
+    return placed
+
+
+def _add_placed(f: Furnishing, room_id: int, space: RoomSpace, attempt: _Attempt, items: list[dict]) -> None:
+    """Add a placed item (and the chairs that came with it) to ``f``, with the mesh
+    options its kind takes (a counter's sink and range, a corner stove's cabinet)."""
+    placed = attempt.placed
+    item, piece = placed.item, placed.piece
+    options: tuple = ()
+    drawn = False
+    group = f"{f.room_name}/{item['_i']}" if placed.parts and "_i" in item else None
+    if attempt.chair:
+        chair_item, chair_piece, cw, cd, ch = attempt.chair
+        for cx, cz, _, _, cyaw in placed.parts:
+            f.add(room_id, chair_item, chair_piece, cw, cd, ch, cx, cz, cyaw, group=group)
+    if piece.builder == "counter":
+        options = _counter_options(space, placed.side or "back", placed.cx, placed.cz, placed.W, item, items)
+    elif piece.builder == "stove" and item.get("corner"):
+        counter = next((it for it in items if PIECES[it["type"]].builder == "counter"), {"type": "counter"})
+        options = (("corner", True), ("cabinet", item.get("color") or dict(_colors(counter, PIECES["counter"]))["main"]))
+        model = f.photo_model(item)
+        if model and model.get("footprint"):
+            mw, md, mh, _ = _model_dims(model, item, piece, attempt.W, attempt.D, attempt.H)
+            lx, lz, (fx, fz) = corner_stove_spot(placed.W, md)
+            dx, dz = _turn(placed.yaw, lx, lz)
+            f.add(room_id, item, piece, mw, md, mh, placed.cx + dx, placed.cz + dz,
+                  yaw_facing(*_turn(placed.yaw, fx, fz)))
+            options += (("range_w", f"{attempt.range_w:.2f}"), ("model", True), ("upper_from", f"{mh:.2f}"))
+            drawn = True
+    elif piece.builder == "potted_plant":
+        species = find_species(item.get("name"))
+        options = (("species", species),) if species else ()
+    if piece.builder == "island" and item.get("sink"):
+        options = (("sink", True),)
+    if piece.builder in ("counter", "island", "stove"):
+        options += _style_options(item)
+    placed.options = options
+    f.add(room_id, item, piece, placed.W, placed.D, placed.H, placed.cx, placed.cz, placed.yaw, options,
+          photo=not drawn, group=group)
+
+
+def furnish_room(f: Furnishing, room_id: int, space: RoomSpace, items: list[dict], style: dict | None = None) -> None:
+    """Place a room's items and add them to ``f``.
+
+    Args:
+        f: The house's furnishing.
+        room_id: The room's id in the geometry.
+        space: The room's floor.
+        items: Its items, each with its ``_i``.
+        style: The saved room style it is drawn in, or None.
+
+    Each piece is placed with the usual clearances, and with ``TIGHT`` ones when it does
+    not fit; what still does not fit is noted (unless only ``auto`` furnishing asked for it).
+    """
+    items = [_apply_style(it, style) for it in items]
+    items, chairs = _seat_with_tables(items, style)
+    expanded = [item for item in items for _ in range(item.get("count", 1))]
+    run_built = any("corner" in it or "between" in it for it in expanded)
+
+    def order(i: int) -> tuple:
+        """The sort key that places item ``i`` in turn: corner and between runs first, then the rest of a kitchen run, then the usual order."""
+        item = expanded[i]
+        builder = PIECES[item["type"]].builder
+        stage = (0 if "corner" in item else 2 if "between" in item
+                 else 3 if run_built and builder == "counter"
+                 else 4 if run_built and builder == "island" else 1)
+        return (0 if "x" in item else 1, stage, _ORDER.get(PIECES[item["type"]].place, 0) if not item.get("place") else 0, i)
+
+    for i in sorted(range(len(expanded)), key=order):
+        item = expanded[i]
+        attempt = _place_item(f, space, item, items, run_built, chairs)
+        if attempt.skip:
+            continue
+        if attempt.placed is None or (attempt.notes and PIECES[item["type"]].builder in _SEATING):
+            space.use(TIGHT)
+            if attempt.placed is not None:
+                space.placed.remove(attempt.placed)
+            retry = _place_item(f, space, item, items, run_built, chairs)
+            space.use(NORMAL)
+            if retry.skip:
+                continue
+            if retry.placed is not None and (attempt.placed is None or len(retry.placed.parts) > len(attempt.placed.parts)):
+                attempt = retry
+            elif attempt.placed is not None:
+                if retry.placed is not None:
+                    space.placed.remove(retry.placed)
+                space.placed.append(attempt.placed)
+        if attempt.placed is None:
+            if attempt.notes:
+                f.notes.extend(attempt.notes)
+            elif not item.get("auto"):
+                f.notes.append(f"No room for the {_label(item, PIECES[item['type']])} in {space.name}")
+            continue
+        f.notes.extend(attempt.notes)
+        _add_placed(f, room_id, space, attempt, items)
 
 
 def _place_counter(space: RoomSpace, item: dict, piece: Piece, D: float, H: float,
                    prefer: str | None = None) -> Placed | None:
-    """Kitchen counters along the longest clear stretch of wall (or of ``prefer``),
-    as long as it allows (or as long as the plan asks), pushed into a corner."""
+    """Place a counter run along the longest clear stretch of wall (or of ``prefer``), as
+    long as it allows (or as the item's ``width`` asks), pushed into a corner. Returns
+    it placed, or None."""
     want = _m(item["width"]) if "width" in item else None
     best = None
     for side in ([prefer] if prefer else ["back", "left", "right", "front"]):
@@ -2514,8 +2781,7 @@ def _place_counter(space: RoomSpace, item: dict, piece: Piece, D: float, H: floa
             spots = space.wall_spots(side, W, D, _wall_height(piece, H), flush=True)
             if spots:
                 if best is None or W > best[0]:
-                    lo_, hi_ = space.side_span(side)
-                    t = min(spots, key=lambda s: abs(s - (lo_ + hi_) / 2))
+                    t = min(spots, key=lambda s: abs(s - (lo + hi) / 2))
                     best = (W, side, t)
                 break
     if best is None:
@@ -2526,7 +2792,7 @@ def _place_counter(space: RoomSpace, item: dict, piece: Piece, D: float, H: floa
     if not spots:
         return None
     lo, hi = space.side_span(side)
-    t = min(spots, key=lambda s: abs(s - (lo + W / 2 + 0.02)))  # into a corner
+    t = min(spots, key=lambda s: abs(s - (lo + W / 2 + 0.02)))
     cx, cz, yaw = space.against(side, t, W, D)
     placed = Placed(item, piece, W, D, H, cx, cz, yaw, side)
     space.placed.append(placed)
@@ -2535,9 +2801,9 @@ def _place_counter(space: RoomSpace, item: dict, piece: Piece, D: float, H: floa
 
 def _place_corner_stove(space: RoomSpace, item: dict, piece: Piece, H: float,
                         range_w: float = RANGE_W) -> Placed | None:
-    """A range across a corner (``item["corner"]``, or the first free one), in a
-    square of counter that the runs on both walls butt against. A named corner that is
-    blocked (on a wall open to the next room) gives way to the first free one."""
+    """Place a range across a corner (``item["corner"]``, or the first free one) in a
+    square of counter the runs on both walls butt against; a named corner that is
+    blocked gives way to the first free one. Returns it placed, or None."""
     L = _corner_size(range_w)
     corners = {"front-left": (space.x0, space.z0), "front-right": (space.x1, space.z0),
                "back-left": (space.x0, space.z1), "back-right": (space.x1, space.z1)}
@@ -2561,11 +2827,11 @@ def _place_corner_stove(space: RoomSpace, item: dict, piece: Piece, H: float,
 
 
 def _run_end(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: float,
-              items: list[dict]) -> Placed | None:
-    """A piece a counter runs to ("between") from a piece in a corner: at the far
+             items: list[dict]) -> Placed | None:
+    """Place a piece a counter runs to (``between``) from a piece in a corner: at the far
     end of one of that corner's walls, the longer first, so the counter fills the wall.
     A counter with a ``width`` sets the gap instead: the piece stands that far along the
-    wall from the corner piece, leaving the rest of the wall for other cabinets."""
+    wall from the corner piece. Returns it placed, or None."""
     for it in items:
         ends = it.get("between") or []
         if item["type"] not in ends:
@@ -2574,15 +2840,13 @@ def _run_end(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: 
         anchor = next((p for p in space.placed if p.piece.builder == other and p.corner), None)
         if not anchor:
             continue
-        corner = anchor.corner
-        fb, lr = corner.split("-")
+        fb, lr = anchor.corner.split("-")
         if "width" in it:
             gap = _m(it["width"])
             box_ = raw_box(anchor)
             for side in sorted((fb, lr), key=lambda w: -(space.side_span(w)[1] - space.side_span(w)[0])):
                 a0, a1 = _along(box_, side)
-                # Away from the corner: on from the anchor's far edge (left/front corners
-                # run toward +x/+z along the wall, the others back).
+                # Away from the corner: left/front corners run toward +x/+z, the others back.
                 ahead = (lr == "left") if side in ("front", "back") else (fb == "front")
                 t = a1 + gap + W / 2 + 0.002 if ahead else a0 - gap - W / 2 - 0.002
                 cx, cz, yaw = space.against(side, t, W, D)
@@ -2602,18 +2866,21 @@ def _run_end(space: RoomSpace, item: dict, piece: Piece, W: float, D: float, H: 
 
 
 def _along(box_: tuple, side: str) -> tuple[float, float]:
+    """Where a plan box starts and ends along the wall on ``side``."""
     return (box_[0], box_[1]) if side in ("front", "back") else (box_[2], box_[3])
 
 
 def _touches(space: RoomSpace, box_: tuple, side: str) -> bool:
+    """Whether a plan box stands against the wall on ``side`` (within 10 cm)."""
     x0, x1, z0, z1 = box_
     return {"front": z0 <= space.z0 + 0.1, "back": z1 >= space.z1 - 0.1,
             "left": x0 <= space.x0 + 0.1, "right": x1 >= space.x1 - 0.1}[side]
 
 
 def _place_between(space: RoomSpace, item: dict, piece: Piece, D: float, H: float) -> Placed | None:
-    """A counter filling the wall between two pieces already placed (``between``:
-    "from the stove to the refrigerator"), on the wall both stand against."""
+    """Place a counter filling the wall between two pieces already placed (``between``:
+    "from the stove to the refrigerator") on the wall both stand against. Returns it
+    placed, or None."""
     ends = []
     for kind in item["between"]:
         builder = PIECES[kind].builder
@@ -2651,23 +2918,26 @@ def build_furniture(
     models: list[dict] | None = None,
     styles: list[dict] | None = None,
     blocked: list[dict] | None = None,
-    room_styles: list[dict] | None = None,
 ) -> tuple[dict | None, list[str]]:
-    """Furniture for every room, metres (the headset scales it).
+    """Furniture for every room, in metres.
 
-    ``rooms`` are ``{"id", "name", "bounds"}`` as built, ``openings`` every door,
-    window and opened-up wall cut in the walls, ``models`` the finished photo models
-    of kind "furniture", ``styles`` the saved kitchen styles
-    (``kitchen_style_service.ready_styles``), ``blocked`` floor nothing may stand on
-    (stairs, the hole they come up through), ``room_styles`` the saved room styles
-    (``room_style_service.ready_styles``) that ``spec["styles"]`` names. Returns ``({"meshes", "pieces", "models"}, notes)``, or
-    ``(None, [])`` when the plan has no furniture.
+    Args:
+        spec: The plan's furniture (``furniture_spec`` form).
+        rooms: ``{"id", "name", "bounds"}`` as built.
+        openings: Every door, window and opened-up wall cut in the walls.
+        models: The ready photo models of kind "furniture" (``plant_model_service.ready_models``).
+        styles: The saved room styles (``room_style_service.ready_styles``) ``spec["styles"]`` names.
+        blocked: Floor nothing may stand on (stairs and the hole they come up through).
+
+    Returns:
+        ``({"meshes", "pieces", "models", "spec"}, notes)``, or ``(None, [])`` when the
+        plan has no furniture.
     """
     if not spec or not rooms:
         return None, []
     listed = {k.strip().lower(): v for k, v in (spec.get("rooms") or {}).items()}
     styled = {k.strip().lower(): v for k, v in (spec.get("styles") or {}).items()}
-    f = Furnishing(models, styles, room_styles)
+    f = Furnishing(models, styles)
     counts: dict[str, int] = {}
     for room in rooms:
         name = room["name"]
@@ -2688,14 +2958,15 @@ def build_furniture(
         space = RoomSpace(name, b, openings)
         for r in blocked or []:
             if min(r["x1"], b["x1"]) > max(r["x0"], b["x0"]) and min(r["z1"], b["z1"]) > max(r["z0"], b["z0"]):
-                w, d = r["x1"] - r["x0"] + 0.2, r["z1"] - r["z0"] + 0.2  # and a step round it
+                w, d = r["x1"] - r["x0"] + 0.2, r["z1"] - r["z0"] + 0.2
                 space.placed.append(Placed({"type": "custom"}, PIECES["custom"], w, d, 3.0,
                                            (r["x0"] + r["x1"]) / 2, (r["z0"] + r["z1"]) / 2, 0.0))
         before = len(f.pieces) + len(f.models)
-        room_style = f.room_style(styled.get(name.strip().lower()))
-        if styled.get(name.strip().lower()) and room_style is None:
-            f.notes.append(f"No room style called '{styled[name.strip().lower()]}' for {name}")
-        furnish_room(f, room["id"], space, items, room_style)
+        style_name = styled.get(name.strip().lower())
+        style = f.style(style_name)
+        if style_name and style is None:
+            f.notes.append(f"No room style called '{style_name}' for {name}")
+        furnish_room(f, room["id"], space, items, style)
         counts[name] = len(f.pieces) + len(f.models) - before
     if not counts and not f.notes:
         return None, []

@@ -1,33 +1,24 @@
-"""Saved room looks (table ``room_styles``), shared by every house.
+"""Saved room styles (table ``room_styles``): reusable looks shared by every house.
 
-The kitchen has its own styles (kitchen_style_service): cabinets and countertops.
-These are for the other rooms people furnish: living and family rooms, dining
-rooms, bedrooms, offices and bathrooms. A style is the palette an interior designer
-would pick for the room:
+Every style has the same structure whatever room it is for:
 
-- ``upholstery``: sofas, loveseats, sectionals and the desk chair
-- ``accent``: the armchairs and recliners, usually a contrast to the sofa
-- ``wood``: the wood finish of tables, desks, dressers, shelves, frames and legs
-- ``rug``, ``bedding`` (the bed's cover), ``vanity`` (a bathroom's cabinet)
-- ``wall_color``, ``accent_wall_color`` on ``accent_wall_side``, ``ceiling_color``:
-  paint, for a room that has none of its own (vr_paint)
-- ``items``: what the designer picked for rooms in this style, as many as they like:
-  ``[{type, model_id, count}]`` (any piece type), each a photo model from the furniture
-  library or the drawn piece. When the style is put on a room, the items it lacks are
-  added (``vr_furniture.with_style_items``), and every plain piece of an item's type is
-  drawn as its model
-- ``models``: ``{piece type: photo model id}``, derived from ``items`` (what
-  ``vr_furniture`` reads; older styles had only this)
+- ``room_type``: one of ``ROOM_TYPES``; it decides which ``FIELDS`` the style uses
+  (``TYPE_FIELDS``): cabinetry for a kitchen, upholstery for a living room, bedding
+  for a bedroom, and paint for every room.
+- one value per field: a colour as hex, a choice from the field's list, or a flag.
+  ``None`` keeps what the drawn piece (or the room's own paint) would have.
+- ``items``: the pieces the designer picked, ``[{type, model_id, count}]``. When the
+  style is put on a room, the items the room lacks are added to it
+  (``vr_furniture.with_style_items``) and every plain piece of an item's type is drawn
+  with that item's photo model.
 
-A colour left empty (None) keeps the piece's own colour, so a style says only what it
-means to. A room gets a style through the plan's furniture: ``furniture["styles"] =
-{room name: style name}`` (vr_furniture). A colour the plan gives a piece itself ("a
-navy sofa") wins over the style's.
+A room gets a style through its plan's furniture: ``furniture["styles"] = {room name:
+style name}``. A colour the plan gives a piece itself ("a navy sofa") wins.
 """
 
 from __future__ import annotations
 
-import logging
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -37,37 +28,76 @@ from .vr_exterior import color_hex
 from .vr_furniture import clean_style_items, style_item_types, style_models
 from .vr_plants import name_key
 
-logger = logging.getLogger(__name__)
-
-ROOM_TYPES = ("living", "family", "dining", "bedroom", "office", "bathroom")
+ROOM_TYPES = ("kitchen", "living", "family", "dining", "bedroom", "office", "bathroom")
 SIDES = ("front", "back", "left", "right")
-COLORS = ("upholstery", "accent", "wood", "rug", "bedding", "vanity")
-PAINT = ("wall_color", "accent_wall_color", "ceiling_color")
+DOORS = ("flat", "shaker", "raised")
+UPPERS = ("solid", "glass")
+BACKSPLASHES = ("none", "tile", "mosaic")
 
-# The colours each kind of room has pieces for (the dashboard shows only these).
-COLOR_FIELDS: dict[str, tuple[str, ...]] = {
-    "living": ("upholstery", "accent", "wood", "rug"),
-    "family": ("upholstery", "accent", "wood", "rug"),
-    "dining": ("wood", "rug"),
-    "bedroom": ("bedding", "wood", "accent", "rug"),
-    "office": ("upholstery", "wood", "accent", "rug"),
-    "bathroom": ("vanity",),
+
+@dataclass(frozen=True)
+class Field:
+    """One setting of a style, as the dashboard shows it.
+
+    ``kind`` is ``color``, ``choice`` (one of ``choices``) or ``flag``; ``group`` is the
+    section it is shown in: ``furniture``, ``cabinetry`` or ``paint``.
+    """
+
+    key: str
+    label: str
+    kind: str
+    group: str
+    choices: tuple[str, ...] = ()
+
+
+FIELDS: dict[str, Field] = {f.key: f for f in (
+    Field("upholstery", "Upholstery", "color", "furniture"),
+    Field("accent", "Accent chairs", "color", "furniture"),
+    Field("wood", "Wood finish", "color", "furniture"),
+    Field("rug", "Rug", "color", "furniture"),
+    Field("bedding", "Bedding", "color", "furniture"),
+    Field("vanity", "Vanity", "color", "furniture"),
+    Field("cabinet", "Cabinets", "color", "cabinetry"),
+    Field("door", "Cabinet doors", "choice", "cabinetry", DOORS),
+    Field("uppers", "Upper cabinets", "choice", "cabinetry", UPPERS),
+    Field("handle", "Handles", "color", "cabinetry"),
+    Field("crown", "Crown moulding", "flag", "cabinetry"),
+    Field("top", "Countertop", "color", "cabinetry"),
+    Field("fleck", "Granite fleck", "color", "cabinetry"),
+    Field("backsplash", "Backsplash", "choice", "cabinetry", BACKSPLASHES),
+    Field("backsplash_color", "Backsplash colour", "color", "cabinetry"),
+    Field("wall_color", "Walls", "color", "paint"),
+    Field("accent_wall_color", "Accent wall", "color", "paint"),
+    Field("accent_wall_side", "Accent wall side", "choice", "paint", SIDES),
+    Field("ceiling_color", "Ceiling", "color", "paint"),
+)}
+
+PAINT = ("wall_color", "accent_wall_color", "accent_wall_side", "ceiling_color")
+
+TYPE_FIELDS: dict[str, tuple[str, ...]] = {
+    "kitchen": ("cabinet", "door", "uppers", "handle", "crown", "top", "fleck", "backsplash", "backsplash_color",
+                "wood") + PAINT,
+    "living": ("upholstery", "accent", "wood", "rug") + PAINT,
+    "family": ("upholstery", "accent", "wood", "rug") + PAINT,
+    "dining": ("wood", "rug") + PAINT,
+    "bedroom": ("bedding", "wood", "accent", "rug") + PAINT,
+    "office": ("upholstery", "wood", "accent", "rug") + PAINT,
+    "bathroom": ("vanity",) + PAINT,
 }
 
-# The pieces offered first when adding an item to a style of each kind of room
-# (vr_furniture PIECES types); any piece type may be added.
-MODEL_PIECES: dict[str, tuple[str, ...]] = {
-    "living": ("sofa", "sectional", "armchair", "coffee table", "side table", "tv stand", "bookshelf", "floor lamp"),
-    "family": ("sofa", "sectional", "armchair", "recliner", "coffee table", "tv stand", "bookshelf", "floor lamp"),
-    "dining": ("dining table", "round table", "sideboard", "console table"),
-    "bedroom": ("bed", "nightstand", "dresser", "wardrobe", "armchair"),
-    "office": ("desk", "office chair", "bookshelf", "armchair"),
-    "bathroom": ("vanity", "bathtub", "toilet"),
+SUGGESTED_ITEMS: dict[str, tuple[str, ...]] = {
+    "kitchen": ("refrigerator", "stove", "dishwasher", "kitchen island", "bar stool", "kitchen table", "round table",
+                "dining chair", "counter", "rug", "potted plant"),
+    "living": ("sofa", "sectional", "armchair", "coffee table", "side table", "tv stand", "bookshelf", "floor lamp", "rug"),
+    "family": ("sofa", "sectional", "armchair", "recliner", "coffee table", "tv stand", "bookshelf", "floor lamp", "rug"),
+    "dining": ("dining table", "round table", "dining chair", "sideboard", "console table", "rug"),
+    "bedroom": ("bed", "nightstand", "dresser", "wardrobe", "armchair", "rug"),
+    "office": ("desk", "office chair", "bookshelf", "armchair", "rug"),
+    "bathroom": ("vanity", "bathtub", "shower", "toilet"),
 }
 
-# What vr_furniture.room_kind calls the rooms a style of each type is for, for
-# requests that name a style but no room ("use Coastal living room").
 ROOM_KINDS: dict[str, tuple[str, ...]] = {
+    "kitchen": ("kitchen",),
     "living": ("living", "media", "sunroom"),
     "family": ("living", "media"),
     "dining": ("dining",),
@@ -76,8 +106,9 @@ ROOM_KINDS: dict[str, tuple[str, ...]] = {
     "bathroom": ("bathroom", "powder"),
 }
 
-# Where a new style starts: a calm, livable palette for each kind of room.
 DEFAULTS: dict[str, dict[str, Any]] = {
+    "kitchen": {"cabinet": "#f2f1ec", "door": "flat", "uppers": "solid", "handle": "#c3c6c9", "crown": False,
+                "top": "#e6e1d8", "backsplash": "none", "backsplash_color": "#d9d6cf"},
     "living": {"upholstery": "#8a8f87", "accent": "#b5835a", "wood": "#8b6a4f", "rug": "#c9bba4",
                "wall_color": "#eeebe2"},
     "family": {"upholstery": "#5f6f80", "accent": "#a39282", "wood": "#6e5440", "rug": "#b39f86",
@@ -90,93 +121,104 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "bathroom": {"vanity": "#f0ede6", "wall_color": "#dfe7e6"},
 }
 
-EMPTY: dict[str, Any] = {
-    **{k: None for k in COLORS + PAINT},
-    "accent_wall_side": None,
-    "items": [],
-    "models": {},
-}
-
 
 class RoomStyleError(ValueError):
     """A style that can't be saved (a 422 for the routes)."""
 
 
 def room_type(value: Any) -> str:
-    """One of ``ROOM_TYPES`` for what the dashboard (or a person) calls it."""
+    """The room type a word names.
+
+    Args:
+        value: What the dashboard or a person calls it ("Living room", "primary", "bath").
+
+    Returns:
+        One of ``ROOM_TYPES``.
+
+    Raises:
+        RoomStyleError: When it names none of them.
+    """
     v = name_key(value)
     if v in ROOM_TYPES:
         return v
     for t in ROOM_TYPES:
         if v.startswith(t) or v.replace(" ", "") == f"{t}room":
             return t
-    if v in ("primary", "master", "guest", "nursery", "kids"):
-        return "bedroom"
-    if v in ("study", "den", "workspace"):
-        return "office"
-    if v in ("bath", "powder", "ensuite"):
-        return "bathroom"
+    aliases = {"bedroom": ("primary", "master", "guest", "nursery", "kids"), "office": ("study", "den", "workspace"),
+               "bathroom": ("bath", "powder", "ensuite"), "kitchen": ("kitchenette",)}
+    for kind, words in aliases.items():
+        if v in words:
+            return kind
     raise RoomStyleError(f"a room style is for one of: {', '.join(ROOM_TYPES)}")
 
 
+def empty_style(kind: str) -> dict:
+    """A style of ``kind`` with nothing set: every field None (flags False), no items."""
+    out: dict[str, Any] = {k: (False if FIELDS[k].kind == "flag" else None) for k in TYPE_FIELDS[kind]}
+    out["items"] = []
+    return out
+
+
 def default_style(kind: str) -> dict:
-    return {**EMPTY, **DEFAULTS.get(kind, {}), "items": [], "models": {}}
+    """What a new style of ``kind`` starts from on the dashboard: a calm, livable palette."""
+    return {**empty_style(kind), **DEFAULTS.get(kind, {})}
 
 
 def item_choices(kind: str) -> list[str]:
-    """Piece types for the dashboard's "Add item": the room's usual ones first."""
-    first = list(MODEL_PIECES.get(kind, ()))
+    """Piece types for the dashboard's "Add item", the usual ones for ``kind`` first."""
+    first = list(SUGGESTED_ITEMS.get(kind, ()))
     return first + [t for t in style_item_types() if t not in first]
 
 
-def _color(value: Any) -> str | None:
+def _clean_value(field: Field, value: Any, current: Any) -> Any:
+    """``value`` for ``field`` as stored: a colour as hex, a choice from its list, a flag
+    as bool, or None for "not set". A value that names nothing keeps ``current``."""
+    if field.kind == "flag":
+        return bool(value) and str(value).strip().lower() not in ("false", "0", "no", "off")
     if value in (None, "", False):
         return None
-    return color_hex(value, "") or None
+    if field.kind == "color":
+        return color_hex(value, "") or current
+    choice = name_key(value)
+    return choice if choice in field.choices else current
 
 
 def clean_style(raw: Any, kind: str, base: dict | None = None) -> dict:
-    """``raw`` (as the dashboard sent it) over ``base`` (or nothing set): colours as
-    hex or None, the accent wall's side from ``SIDES``, photo models only for the
-    pieces this kind of room has. Anything unusable keeps the base's value."""
-    out = {**EMPTY, "models": {}}
-    out.update({k: v for k, v in (base or {}).items() if k in EMPTY})
-    base = base or {}
-    if "items" in base:
-        out["items"] = clean_style_items(base["items"])
-    else:  # a style from before items: one of each piece it had a model for
-        out["items"] = clean_style_items([{"type": k, "model_id": v} for k, v in (base.get("models") or {}).items()])
-    out["models"] = style_models(out["items"])
+    """A style as stored, from what the dashboard sent.
+
+    Args:
+        raw: The fields sent; keys left out keep ``base``'s value.
+        kind: The style's room type; fields other types use are dropped.
+        base: The style as stored before, or None for a new one.
+
+    Returns:
+        ``{field: value, ..., "items": [...]}`` with only the fields of ``kind``.
+    """
+    out = empty_style(kind)
+    for key, value in (base or {}).items():
+        if key in out and key != "items":
+            out[key] = value
+    out["items"] = clean_style_items((base or {}).get("items") or [])
     if not isinstance(raw, dict):
         return out
-    for key in COLORS + PAINT:
+    for key in TYPE_FIELDS[kind]:
         if key in raw:
-            value = _color(raw[key])
-            # A colour that names nothing ("plaid") keeps what was there; empty clears it.
-            if value is not None or raw[key] in (None, "", False):
-                out[key] = value
-    if "accent_wall_side" in raw:
-        side = name_key(raw["accent_wall_side"])
-        out["accent_wall_side"] = side if side in SIDES else None
+            out[key] = _clean_value(FIELDS[key], raw[key], out[key])
     if "items" in raw:
         out["items"] = clean_style_items(raw["items"])
-    elif isinstance(raw.get("models"), dict):
-        # The older form: a model per piece type. Items it no longer names lose their model.
-        models = {name_key(k): v for k, v in raw["models"].items()}
-        items = [{**i, "model_id": models.pop(i["type"], None)} for i in out["items"]]
-        out["items"] = clean_style_items(items + [{"type": k, "model_id": v} for k, v in models.items()])
-    out["models"] = style_models(out["items"])
     return out
 
 
 def _name(name: Any) -> str:
+    """A style's name with spacing tidied; raises RoomStyleError when it is empty."""
     name = " ".join(str(name or "").split())[:80]
     if not name:
         raise RoomStyleError("a room style needs a name")
     return name
 
 
-def _check_models(db: Session, style: dict):
+def _check_models(db: Session, style: dict) -> None:
+    """Raise RoomStyleError when an item names a model that is not in the furniture library."""
     for piece, model_id in style_models(style["items"]).items():
         model = db.get(PlantModel, model_id)
         if model is None or model.kind != "furniture":
@@ -184,19 +226,26 @@ def _check_models(db: Session, style: dict):
 
 
 def _taken(db: Session, name: str, other: int | None = None) -> bool:
+    """Whether a style other than ``other`` (an id) already has ``name``."""
     return any(s.id != other and name_key(s.name) == name_key(name) for s in db.query(RoomStyle).all())
 
 
 def as_dict(row: RoomStyle) -> dict:
-    return {"id": row.id, "name": row.name, "room_type": row.room_type, **clean_style(row.style, row.room_type),
+    """A saved style as the API returns it: id, name, room type, its fields, items and models."""
+    style = clean_style(row.style, row.room_type)
+    return {"id": row.id, "name": row.name, "room_type": row.room_type, **style,
+            "models": style_models(style["items"]),
             "created_at": row.created_at.isoformat() if row.created_at else None}
 
 
 def list_styles(db: Session) -> list[RoomStyle]:
+    """Every saved style, by room type then name."""
     return db.query(RoomStyle).order_by(RoomStyle.room_type, RoomStyle.name).all()
 
 
 def create(db: Session, name: Any, kind: Any, raw: Any) -> RoomStyle:
+    """Save a new style (committed) and return its row; raises RoomStyleError when the
+    name is empty or taken, the type unknown, or an item's model missing."""
     name = _name(name)
     kind = room_type(kind)
     if _taken(db, name):
@@ -211,6 +260,8 @@ def create(db: Session, name: Any, kind: Any, raw: Any) -> RoomStyle:
 
 
 def update(db: Session, row: RoomStyle, name: Any, kind: Any, raw: Any) -> RoomStyle:
+    """Change a style (committed): ``name`` and ``kind`` when not None, the fields ``raw``
+    sends. Returns the row; raises RoomStyleError as ``create`` does."""
     if name is not None:
         name = _name(name)
         if _taken(db, name, row.id):
@@ -227,8 +278,12 @@ def update(db: Session, row: RoomStyle, name: Any, kind: Any, raw: Any) -> RoomS
 
 
 def ready_styles(db: Session) -> list[dict]:
-    """Every style as ``vr_furniture.build_furniture`` and the paint take them: name,
-    type and look, a photo model only while it is in the library."""
+    """Every style as ``vr_furniture.build_furniture`` and the paint take them.
+
+    Returns:
+        ``as_dict``-like dicts in which an item keeps its ``model_id`` only while that
+        model is in the furniture library, with ``models`` derived from them.
+    """
     out = []
     for row in list_styles(db):
         style = clean_style(row.style, row.room_type)
@@ -236,6 +291,22 @@ def ready_styles(db: Session) -> list[dict]:
             model = db.get(PlantModel, item["model_id"]) if item.get("model_id") is not None else None
             if model is None or model.kind != "furniture":
                 item["model_id"] = None
-        style["models"] = style_models(style["items"])
-        out.append({"id": row.id, "name": row.name, "room_type": row.room_type, **style})
+        out.append({"id": row.id, "name": row.name, "room_type": row.room_type, **style,
+                    "models": style_models(style["items"])})
     return out
+
+
+def schema() -> dict:
+    """What the dashboard's style editor is built from.
+
+    Returns:
+        ``{"room_types", "fields": {type: [field dicts]}, "item_choices": {type: [...]},
+        "defaults": {type: style}}``.
+    """
+    return {
+        "room_types": list(ROOM_TYPES),
+        "fields": {t: [{**asdict(FIELDS[k]), "choices": list(FIELDS[k].choices)} for k in keys]
+                   for t, keys in TYPE_FIELDS.items()},
+        "item_choices": {t: item_choices(t) for t in ROOM_TYPES},
+        "defaults": {t: default_style(t) for t in ROOM_TYPES},
+    }

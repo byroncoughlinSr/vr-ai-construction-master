@@ -50,6 +50,7 @@ class ExteriorBuilder(private val activity: AppSystemActivity) {
     var trimColor: Color4? = null
         private set
 
+    /** Replace the outside of the house with [exterior]'s roof meshes, parts and plants (UI thread). */
     fun build(exterior: JSONObject) {
         clear()
         trimColor = exterior.optJSONObject("trim_color")?.let { color(it) }
@@ -74,10 +75,12 @@ class ExteriorBuilder(private val activity: AppSystemActivity) {
         )
     }
 
+    /** Show or hide the roof and wall finish ([visible] false for x-ray). */
     fun setShellVisible(visible: Boolean) {
         shell.forEach { it.setComponent(Visible(visible)) }
     }
 
+    /** Remove every entity and unregister the roof meshes. */
     fun clear() {
         entities.forEach { it.destroy() }
         entities.clear()
@@ -88,6 +91,7 @@ class ExteriorBuilder(private val activity: AppSystemActivity) {
         trimColor = null
     }
 
+    /** An opaque colour from ``{r, g, b}`` (0–1). */
     private fun color(json: JSONObject) = Color4(
         json.optDouble("r", 0.8).toFloat(),
         json.optDouble("g", 0.8).toFloat(),
@@ -95,6 +99,7 @@ class ExteriorBuilder(private val activity: AppSystemActivity) {
         1.0f,
     )
 
+    /** ``{x, y, z}`` times [scale]. */
     private fun vector(json: JSONObject, scale: Float) = Vector3(
         json.optDouble("x", 0.0).toFloat() * scale,
         json.optDouble("y", 0.0).toFloat() * scale,
@@ -104,6 +109,7 @@ class ExteriorBuilder(private val activity: AppSystemActivity) {
     /** Same convention as HouseGenerator.yawAlong: backend degrees, atan2(dz, dx). */
     private fun yawAlong(degrees: Float) = Quaternion(0f, -degrees, 0f)
 
+    /** One box or sphere [part] (``center``, ``size``, ``color``, ``kind``); roof and wall parts join the shell. */
     private fun buildPart(part: JSONObject) {
         val center = vector(part.getJSONObject("center"), SCALE)
         val size = vector(part.getJSONObject("size"), SCALE)

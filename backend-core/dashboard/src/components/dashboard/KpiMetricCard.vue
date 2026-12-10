@@ -54,6 +54,7 @@ const props = withDefaults(defineProps<{
 })
 
 const router = useRouter()
+/** Open the card's page, when it has one. */
 const go = () => {
   if (props.to) router.push(props.to)
 }

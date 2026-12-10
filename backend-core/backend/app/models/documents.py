@@ -70,6 +70,7 @@ class Document(Base):
         return 0.0
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Document(id={self.id}, filename='{self.filename}', type='{self.document_type}')>"
 
 
@@ -103,6 +104,7 @@ class DocumentComment(Base):
     document = relationship("Document", back_populates="comments")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<DocumentComment(id={self.id}, document={self.document_id}, author='{self.author}')>"
 
 

@@ -47,12 +47,14 @@ class AssistantError(RuntimeError):
 
 
 def _clip(text: Any, limit: int) -> Any:
+    """``text`` cut to ``limit`` characters with an ellipsis (other values as they are)."""
     if isinstance(text, str) and len(text) > limit:
         return text[: limit - 1] + "…"
     return text
 
 
 def _parse_json(planner, text: str) -> dict:
+    """``text`` as a JSON object, repaired by the planner's JSON repair when needed; raises ValueError."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError):
@@ -68,6 +70,7 @@ async def complete_json(planner, system: str, user: str, what: str, max_tokens: 
     loop = asyncio.get_running_loop()
 
     def groq():
+        """Ask Groq (JSON mode). Returns its text."""
         from groq import BadRequestError
         try:
             response = planner.groq_client.chat.completions.create(
@@ -86,6 +89,7 @@ async def complete_json(planner, system: str, user: str, what: str, max_tokens: 
             raise
 
     def ollama():
+        """Ask Ollama (JSON format). Returns its text."""
         response = planner.ollama_client.chat(
             model=settings.ollama_model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -95,6 +99,7 @@ async def complete_json(planner, system: str, user: str, what: str, max_tokens: 
         return response["message"]["content"]
 
     def gemini():
+        """Ask Gemini (JSON response). Returns its text."""
         import google.generativeai as genai
         response = planner.gemini_model.generate_content(
             f"{system}\n\n{user}",
@@ -234,6 +239,7 @@ def project_snapshot(db: Session, project: Project, today: date, pm: Optional[PM
 
 
 def client_brief(client: Client, activities: int = 8) -> dict:
+    """What the AI is told about ``client``: its fields and last ``activities`` activities."""
     data = crm_service.serialize_client(client)
     keep = (
         "id", "name", "company", "stage_label", "tier", "deal_value", "win_probability", "site_address",
@@ -255,6 +261,7 @@ def client_brief(client: Client, activities: int = 8) -> dict:
 
 
 def crm_snapshot(db: Session, today: date) -> dict:
+    """The pipeline in brief for the AI: open leads, value, forecast, follow-ups due."""
     clients = db.query(Client).all()
     pipe = crm_service.pipeline(clients, today)
     return {
@@ -329,6 +336,7 @@ def clean_actions(actions: Any, phase_ids: set[int], client_ids: set[int], has_f
 
 async def copilot(planner, db: Session, messages: list[dict], project: Optional[Project],
                   client: Optional[Client], today: date) -> dict:
+    """The copilot's answer to ``messages`` about the current ``project`` / ``client``: ``{reply, actions, source}`` (actions only ones that point at real phases or clients)."""
     snapshot: dict[str, Any] = {"crm": crm_snapshot(db, today)}
     if project is not None:
         snapshot["current_project"] = project_snapshot(db, project, today)
@@ -368,6 +376,7 @@ Answer with JSON: {"summary": "3-4 sentences: who they are, what they want, wher
 
 
 async def client_insights(planner, db: Session, client: Client, today: date) -> dict:
+    """The AI's read on ``client``: summary, sentiment, risks, preferences and the next best action."""
     project_info = None
     if client.project is not None:
         snap = project_snapshot(db, client.project, today)
@@ -377,6 +386,7 @@ async def client_insights(planner, db: Session, client: Client, today: date) -> 
     data, source = await complete_json(planner, INSIGHTS_SYSTEM, user, "Client insights", max_tokens=700)
 
     def strings(value: Any) -> list[str]:
+        """Up to six non-empty strings from a list (anything else: none)."""
         return [_clip(str(v), 300) for v in value if str(v).strip()][:6] if isinstance(value, list) else []
 
     summary = str(data.get("summary") or "").strip()
@@ -403,6 +413,7 @@ Sign off with SENDER. Answer with JSON: {"subject": "...", "body": "..."}"""
 
 async def draft_email(planner, db: Session, client: Client, purpose: str, notes: Optional[str],
                       sender: Optional[str], today: date) -> dict:
+    """An email draft to ``client`` for ``purpose`` (with ``notes``, signed by ``sender``): ``{subject, body, source}``. Never sent."""
     if purpose not in EMAIL_PURPOSES:
         raise AssistantError(f"Unknown email purpose '{purpose}'")
     project_info = None

@@ -278,6 +278,7 @@ const taskOpen = ref(false)
 const taskPhase = ref<SchedulePhase | null>(null)
 const taskEditing = ref<ScheduleTask | null>(null)
 
+/** The label of task `status`. */
 const statusLabel = (status: string) => TASK_STATUS_OPTIONS.find(o => o.value === status)?.label ?? titleCase(status)
 
 const filteredTasks = computed(() =>
@@ -295,8 +296,10 @@ const columns = [
   { name: 'actions', label: '', field: 'id', align: 'right' as const }
 ]
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
 
+/** Set `task`'s status. */
 const setStatus = async (task: ScheduleTask, status: TaskStatus) => {
   if (task.status === status) return
   try {
@@ -306,12 +309,14 @@ const setStatus = async (task: ScheduleTask, status: TaskStatus) => {
   }
 }
 
+/** Open the task dialog on `task` in `phase`, or empty for a new task. */
 const editTask = (phase: SchedulePhase, task: ScheduleTask | null) => {
   taskPhase.value = phase
   taskEditing.value = task
   taskOpen.value = true
 }
 
+/** Ask for a name and add a phase after the last one. */
 const addPhase = () => {
   $q.dialog({
     title: 'New phase',
@@ -328,6 +333,7 @@ const addPhase = () => {
   })
 }
 
+/** Open the template picker, loading the templates the first time. */
 const openTemplates = async () => {
   templatesOpen.value = true
   if (templates.value.length) return
@@ -341,6 +347,7 @@ const openTemplates = async () => {
   }
 }
 
+/** Lay the chosen template's phases and tasks into the plan. */
 const doApplyTemplate = async () => {
   if (!templateKey.value) return
   applying.value = true
@@ -356,6 +363,7 @@ const doApplyTemplate = async () => {
   }
 }
 
+/** Set the schedule's planned dates from the chosen start date. */
 const doBaseline = async () => {
   baselining.value = true
   try {

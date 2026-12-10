@@ -55,14 +55,15 @@ RECT_LAYOUT_FORMAT = """{"entry": "Room Name", "rects": [{"room": "Room Name", "
 # vr_furniture.furniture_spec and places the pieces itself — keep them in step.
 FURNITURE_FORMAT = """{"auto": true|false, "rooms": {"<exact room name>": [items]}, "styles": {"<exact room name>": "<room style name>"}}
 - "auto": true furnishes every room NOT in "rooms" as that kind of room usually is (bedroom: bed, nightstands, dresser; living: sofa, coffee table, armchair, TV; dining: table and chairs; kitchen: counters, fridge, stove, island; bathroom: toilet, vanity, tub). Use it for "furnish the house". A room in "rooms" gets exactly its items ([] = empty).
-- Item: {"type": "sofa"|"loveseat"|"sectional"|"armchair"|"recliner"|"dining chair"|"office chair"|"bar stool"|"bench"|"dining table"|"round table"|"coffee table"|"side table"|"console table"|"desk"|"bed"|"crib"|"nightstand"|"dresser"|"wardrobe"|"bookshelf"|"tv stand"|"sideboard"|"piano"|"counter"|"kitchen island"|"refrigerator"|"stove"|"toilet"|"vanity"|"bathtub"|"shower"|"washer"|"dryer"|"rug"|"floor lamp"|"potted plant", "name": "the person's words ('navy velvet sofa')", "color": "#rrggbb", "material": "oak"|"walnut"|..., "seats": n, "size": "king"|"queen"|"full"|"twin", "count": n, "place": "front"|"back"|"left"|"right"|"center"|"corner", "corner": "front-left"|"front-right"|"back-left"|"back-right", "between": [type, type], "style": "kitchen style name", "sink"/"range"/"uppers": true|false, "x": ft, "rotation": degrees, "z": ft, "facing": side, "width"/"depth"/"height": ft}; only "type" is required. "seats" = chairs round a table or stools at an island (don't list them separately); "size" is a bed's.
-- Pieces are placed automatically (against free walls, clear of doorways and windows; nightstands by the bed, coffee table before the sofa). "place" picks the wall ("front" = street side; an island backs onto that side, even one open to the next room, seats facing in) or center/corner; "facing" = the side its front (an island's seats) faces, so "turn it around" flips it; an island with "place" and "facing" both the open side has its stools in the next room ("stools on the family room side"); a counter run has the sink, and the range unless a "stove" is listed; a stove with "corner" sits diagonally across it; a counter with "between": ["stove", "refrigerator"] runs from one to the other ("width" sets that gap: the fridge moves; another counter, no "place", fills the wall past it); give "x"/"z" (feet from the room's front-left corner to the piece's centre) only for an exact spot, with "rotation" to turn it any way (degrees its front faces: 0 the back, 90 the left, 180 the street, 270 the right). To remove one stool or chair lower "seats"; "sink": false / "range": false / "uppers": false take those out of a counter ("sink": true on an island puts the sink there); to move a piece change its "place"/"corner" or give "x"/"z"; a removed piece is simply left out of the list. SITE "furniture_models" have a 3D model from a photo: use that exact "name". SITE "kitchen_styles" are saved kitchen looks: when the request names one ("in Farmhouse kitchen style"), put "style": "<that exact name>" on the kitchen's counters, island, stove and refrigerator. SITE "room_styles" are saved looks for other rooms (each says the kind of "room" it is for: living, family, dining, bedroom, office, bathroom): when the request names one ("make the den Coastal living room", "bedrooms in Quiet retreat"), return "styles": {"<exact room name>": "<that exact style name>"} for the rooms it names (none named: every room of that kind); it recolours the furniture and paints the walls, so leave "rooms" out unless the request also changes pieces. "styles": {"<room>": ""} takes a room's style off."""
+- Item: {"type": "sofa"|"loveseat"|"sectional"|"armchair"|"recliner"|"dining chair"|"office chair"|"bar stool"|"bench"|"dining table"|"round table"|"coffee table"|"side table"|"console table"|"desk"|"bed"|"crib"|"nightstand"|"dresser"|"wardrobe"|"bookshelf"|"tv stand"|"sideboard"|"piano"|"counter"|"kitchen island"|"refrigerator"|"stove"|"toilet"|"vanity"|"bathtub"|"shower"|"washer"|"dryer"|"rug"|"floor lamp"|"potted plant", "name": "the person's words ('navy velvet sofa')", "color": "#rrggbb", "material": "oak"|"walnut"|..., "seats": n, "size": "king"|"queen"|"full"|"twin", "count": n, "place": "front"|"back"|"left"|"right"|"center"|"corner", "corner": "front-left"|"front-right"|"back-left"|"back-right", "between": [type, type], "sink"/"range"/"uppers": true|false, "x": ft, "rotation": degrees, "z": ft, "facing": side, "width"/"depth"/"height": ft}; only "type" is required. "seats" = chairs round a table or stools at an island (don't list them separately); "size" is a bed's.
+- Pieces are placed automatically (against free walls, clear of doorways and windows; nightstands by the bed, coffee table before the sofa). "place" picks the wall ("front" = street side; an island backs onto that side, even one open to the next room, seats facing in) or center/corner; "facing" = the side its front (an island's seats) faces, so "turn it around" flips it; an island with "place" and "facing" both the open side has its stools in the next room ("stools on the family room side"); a counter run has the sink, and the range unless a "stove" is listed; a stove with "corner" sits diagonally across it; a counter with "between": ["stove", "refrigerator"] runs from one to the other ("width" sets that gap: the fridge moves; another counter, no "place", fills the wall past it); give "x"/"z" (feet from the room's front-left corner to the piece's centre) only for an exact spot, with "rotation" to turn it any way (degrees its front faces: 0 the back, 90 the left, 180 the street, 270 the right). To remove one stool or chair lower "seats"; "sink": false / "range": false / "uppers": false take those out of a counter ("sink": true on an island puts the sink there); to move a piece change its "place"/"corner" or give "x"/"z"; a removed piece is simply left out of the list. SITE "furniture_models" have a 3D model from a photo: use that exact "name". SITE "room_styles" are saved room looks, each for one kind of "room" (kitchen, living, family, dining, bedroom, office, bathroom): when the request names one ("make the kitchen Farmhouse", "the den in Coastal living room", "bedrooms in Quiet retreat"), return "styles": {"<exact room name>": "<that exact style name>"} for the rooms it names (none named: every room of that kind); it recolours the furniture and cabinetry and paints the walls, so leave "rooms" out unless the request also changes pieces. "styles": {"<room>": ""} takes a room's style off."""
 
 
 class AIPlanningService:
     """Service for construction planning using LLM models."""
 
     def __init__(self):
+        """Set up every planner whose key or server is configured (Claude, Groq, Ollama, Gemini)."""
         self.claude_available = False
         self.groq_available = False
         self._ollama_up = False
@@ -110,6 +111,7 @@ class AIPlanningService:
     OLLAMA_REPROBE_S = 30.0
 
     def _probe_ollama(self) -> None:
+        """Ask the Ollama server whether it is up (short timeout) and remember when."""
         self._ollama_checked_at = time.monotonic()
         try:
             self._ollama_probe_client.list()
@@ -123,6 +125,7 @@ class AIPlanningService:
     def ollama_available(self) -> bool:
         # Re-probe while down, so an Ollama started after uvicorn is picked up
         # without restarting the backend.
+        """Whether Ollama is up, asking again at most every ``OLLAMA_REPROBE_S`` while it is down."""
         if not self._ollama_up and time.monotonic() - self._ollama_checked_at > self.OLLAMA_REPROBE_S:
             self._probe_ollama()
         return self._ollama_up
@@ -383,6 +386,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             # the SDK from refusing a large max_tokens. A safety-classifier decline
             # is re-run server-side on Anthropic's recommended model ("default").
             async def _stream():
+                """Stream Claude's answer. Returns the final message."""
                 async with self.claude_client.beta.messages.stream(
                     model=settings.anthropic_model,
                     max_tokens=32000,
@@ -432,6 +436,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             extra: Dict[str, Any] = {}
 
             def _groq_generate():
+                """Ask Groq for the plan (JSON mode). Returns its response."""
                 return self.groq_client.chat.completions.create(
                     model=settings.groq_model,
                     messages=[{'role': 'user', 'content': prompt}],
@@ -540,6 +545,7 @@ Reply with ONLY a JSON object (no markdown, no explanation): {{"project_structur
             loop = asyncio.get_running_loop()
             
             def _ollama_generate():
+                """Ask Ollama for the plan (JSON format). Returns its response."""
                 return self.ollama_client.chat(
                     model=settings.ollama_model,
                     messages=[{
@@ -770,6 +776,7 @@ FLOOR PLAN DESIGN (all sizes in feet):
         timeline_weeks: Optional[int],
         constraints: Optional[List[str]],
     ) -> str:
+        """The project's description, budget, timeline and constraints as the prompt's opening lines."""
         brief = f"PROJECT DESCRIPTION: {project_description}\n\n"
         if budget:
             brief += f"BUDGET: ${budget:,.2f}\n"
@@ -1067,7 +1074,7 @@ Add "furniture": {{...}} beside "exterior" or "project_structure" when the chang
                     plan_data = json.loads(self._clean_json_string(json_str))
                 if not isinstance(plan_data, dict):
                     raise json.JSONDecodeError("plan is not a JSON object", json_str, 0)
-                logger.info(f"Successfully parsed JSON on first attempt (Strategy 1)")
+                logger.info("Successfully parsed JSON on first attempt (Strategy 1)")
                 
                 # Validate and fill required fields
                 plan_data = self._validate_and_fill_plan(plan_data)
@@ -1091,7 +1098,7 @@ Add "furniture": {{...}} beside "exterior" or "project_structure" when the chang
                 json_str = re.sub(r'\s+', ' ', json_str)
                 json_str = self._clean_json_string(json_str)
                 plan_data = json.loads(json_str)
-                logger.info(f"Successfully parsed JSON on second attempt (Strategy 2)")
+                logger.info("Successfully parsed JSON on second attempt (Strategy 2)")
                 
                 plan_data = self._validate_and_fill_plan(plan_data)
                 
@@ -1110,7 +1117,7 @@ Add "furniture": {{...}} beside "exterior" or "project_structure" when the chang
                 json_str = self._extract_and_repair_json(content)
                 json_str = self._clean_json_string(json_str)
                 plan_data = self._repair_json_at_error(json_str)
-                logger.info(f"Successfully parsed JSON on third attempt (Strategy 3)")
+                logger.info("Successfully parsed JSON on third attempt (Strategy 3)")
                 
                 plan_data = self._validate_and_fill_plan(plan_data)
                 
@@ -1128,7 +1135,7 @@ Add "furniture": {{...}} beside "exterior" or "project_structure" when the chang
             try:
                 plan_data = self._rebuild_json_from_content(content)
                 if plan_data and isinstance(plan_data, dict):
-                    logger.info(f"Successfully rebuilt JSON from content (Strategy 4)")
+                    logger.info("Successfully rebuilt JSON from content (Strategy 4)")
                     
                     plan_data = self._validate_and_fill_plan(plan_data)
                     

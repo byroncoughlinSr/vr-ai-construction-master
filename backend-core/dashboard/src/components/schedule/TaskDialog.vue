@@ -73,6 +73,7 @@ const form = reactive({
   duration: 1, start: '', end: '', budgeted: 0, actual: 0, inspection: false
 })
 
+/** Fill the form from the task being edited, or empty it for a new one. */
 const fill = () => {
   error.value = null
   const t = props.task
@@ -85,6 +86,7 @@ const fill = () => {
     : { name: '', description: '', status: 'pending', priority: 'medium', duration: 1, start: '', end: '', budgeted: 0, actual: 0, inspection: false })
 }
 
+/** Create or update the task from the form. */
 const save = async () => {
   saving.value = true
   error.value = null
@@ -112,6 +114,7 @@ const save = async () => {
   }
 }
 
+/** Delete the task after confirming. */
 const remove = () => {
   const task = props.task
   if (!task) return

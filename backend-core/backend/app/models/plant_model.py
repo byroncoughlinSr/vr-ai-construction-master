@@ -34,4 +34,5 @@ class PlantModel(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<PlantModel(id={self.id}, name='{self.name}', status='{self.status}')>"

@@ -18,6 +18,7 @@ export const PIPELINE_STAGES: PipelineStageConfig[] = [
 
 export const OPEN_STAGES: LeadStage[] = ['new_inquiry', 'vr_consultation', 'schematic_design', 'cost_estimation', 'contract_permitting']
 
+/** The label, colour and probability of pipeline `stage`. */
 export const stageConfig = (stage: LeadStage): PipelineStageConfig =>
   PIPELINE_STAGES.find(s => s.id === stage) ?? PIPELINE_STAGES[0]
 
@@ -30,6 +31,7 @@ export const ACTIVITY_KINDS: Array<{ value: ActivityKind; label: string; icon: s
   { value: 'note', label: 'Note', icon: 'sticky_note_2' }
 ]
 
+/** The icon for an activity of `kind`. */
 export const activityIcon = (kind: ActivityKind): string =>
   ({ stage_change: 'swap_horiz', ai: 'auto_awesome' } as Record<string, string>)[kind] ??
   ACTIVITY_KINDS.find(k => k.value === kind)?.icon ?? 'event_note'
@@ -91,6 +93,7 @@ export const useCrmStore = defineStore('crm', {
   },
 
   actions: {
+    /** Put `client` (without its activities) in the list, replacing its old copy. */
     _put(client: Client) {
       const summary = { ...client }
       delete summary.activities
@@ -100,6 +103,7 @@ export const useCrmStore = defineStore('crm', {
       if (client.activities && this.selected?.id === client.id) this.selected = client
     },
 
+    /** Load the clients and the pipeline. */
     async load() {
       this.loading = true
       this.error = null
@@ -119,10 +123,12 @@ export const useCrmStore = defineStore('crm', {
       }
     },
 
+    /** Reload the pipeline totals. */
     async refreshPipeline() {
       this.pipeline = await apiClient.get<Pipeline>('/crm/pipeline')
     },
 
+    /** Load client `clientId` with its activities and select it. Returns it. */
     async open(clientId: number): Promise<Client> {
       const client = await apiClient.get<Client>(`/crm/clients/${clientId}`)
       this.selected = client
@@ -130,10 +136,12 @@ export const useCrmStore = defineStore('crm', {
       return client
     },
 
+    /** Deselect the client. */
     close() {
       this.selected = null
     },
 
+    /** Create a client and select it. Returns it. */
     async create(fields: ClientDraft & { name: string }): Promise<Client> {
       const client = await apiClient.post<Client>('/crm/clients', fields)
       this.selected = client
@@ -142,6 +150,7 @@ export const useCrmStore = defineStore('crm', {
       return client
     },
 
+    /** Update client `clientId`. Returns it. */
     async update(clientId: number, fields: ClientDraft): Promise<Client> {
       const client = await apiClient.patch<Client>(`/crm/clients/${clientId}`, fields)
       this._put(client)
@@ -149,10 +158,12 @@ export const useCrmStore = defineStore('crm', {
       return client
     },
 
+    /** Move client `clientId` to pipeline `stage`. Returns it. */
     moveStage(clientId: number, stage: LeadStage) {
       return this.update(clientId, { stage })
     },
 
+    /** Delete client `clientId`. */
     async remove(clientId: number) {
       await apiClient.delete(`/crm/clients/${clientId}`)
       this.clients = this.clients.filter(c => c.id !== clientId)
@@ -160,6 +171,7 @@ export const useCrmStore = defineStore('crm', {
       await this.refreshPipeline()
     },
 
+    /** Log an activity on client `clientId`. Returns the client. */
     async logActivity(clientId: number, fields: ActivityFields): Promise<Client> {
       const client = await apiClient.post<Client>(`/crm/clients/${clientId}/activities`, fields)
       this._put(client)
@@ -167,6 +179,7 @@ export const useCrmStore = defineStore('crm', {
       return client
     },
 
+    /** Delete activity `activityId` of client `clientId`. */
     async deleteActivity(clientId: number, activityId: number) {
       const client = await apiClient.delete<Client>(`/crm/clients/${clientId}/activities/${activityId}`)
       this._put(client)
@@ -181,12 +194,14 @@ export const useCrmStore = defineStore('crm', {
       return result.project_id
     },
 
+    /** Ask the AI for insights on client `clientId` (saved on it). Returns the client. */
     async generateInsights(clientId: number): Promise<Client> {
       const result = await apiClient.post<{ client: Client }>(`/crm/clients/${clientId}/ai/insights`, {})
       this._put(result.client)
       return result.client
     },
 
+    /** An AI email draft to client `clientId` for `purpose`, with `notes`, signed by `sender`. Nothing is sent. */
     draftEmail(clientId: number, purpose: EmailPurpose, notes?: string, sender?: string) {
       return apiClient.post<{ subject: string; body: string; source: string }>(
         `/crm/clients/${clientId}/ai/draft`, { purpose, notes: notes || null, sender: sender || null }

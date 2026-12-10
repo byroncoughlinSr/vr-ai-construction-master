@@ -91,6 +91,7 @@ class DraftRequest(BaseModel):
 
 
 def _client(db: Session, client_id: int) -> Client:
+    """Client ``client_id``; 404 when there is none."""
     client = db.get(Client, client_id)
     if client is None:
         raise HTTPException(status_code=404, detail="Client not found")
@@ -98,6 +99,7 @@ def _client(db: Session, client_id: int) -> Client:
 
 
 def _commit(db: Session) -> None:
+    """Commit ``db``; on failure roll back and answer 400."""
     try:
         db.commit()
     except Exception as e:
@@ -106,6 +108,7 @@ def _commit(db: Session) -> None:
 
 
 def _fields(data: dict, db: Session) -> dict:
+    """The API's client ``data`` checked (the project exists) and as model columns."""
     if data.get("project_id") is not None and db.get(Project, data["project_id"]) is None:
         raise HTTPException(status_code=404, detail="Project not found")
     if isinstance(data.get("target_completion_date"), date):
@@ -114,6 +117,7 @@ def _fields(data: dict, db: Session) -> dict:
 
 
 def _detail(db: Session, client: Client) -> dict:
+    """``client`` with its activities, newest first."""
     db.refresh(client)  # re-sorts the activities, newest first
     return crm_service.serialize_client(client, with_activities=True)
 
@@ -124,6 +128,7 @@ def list_clients(
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
+    """Clients, optionally of one ``stage`` or matching ``search``."""
     query = db.query(Client)
     if stage:
         query = query.filter(Client.stage == stage)
@@ -146,6 +151,7 @@ def get_pipeline(db: Session = Depends(get_db)):
 
 @router.post("/clients", status_code=201)
 def create_client(body: ClientCreate, db: Session = Depends(get_db)):
+    """Add a client."""
     data = _fields(body.model_dump(), db)
     try:
         crm_service.check_choice(data["stage"], crm_service.STAGE_IDS, "stage")
@@ -163,11 +169,13 @@ def create_client(body: ClientCreate, db: Session = Depends(get_db)):
 
 @router.get("/clients/{client_id}")
 def get_client(client_id: int, db: Session = Depends(get_db)):
+    """One client with its activities."""
     return crm_service.serialize_client(_client(db, client_id), with_activities=True)
 
 
 @router.patch("/clients/{client_id}")
 def update_client(client_id: int, body: ClientUpdate, db: Session = Depends(get_db)):
+    """Change a client (a stage change logs an activity)."""
     client = _client(db, client_id)
     try:
         crm_service.apply_update(client, _fields(body.model_dump(exclude_unset=True), db))
@@ -179,6 +187,7 @@ def update_client(client_id: int, body: ClientUpdate, db: Session = Depends(get_
 
 @router.delete("/clients/{client_id}")
 def delete_client(client_id: int, db: Session = Depends(get_db)):
+    """Delete a client."""
     db.delete(_client(db, client_id))
     _commit(db)
     return {"deleted": client_id}
@@ -200,6 +209,7 @@ def add_activity(client_id: int, body: ActivityCreate, db: Session = Depends(get
 
 @router.delete("/clients/{client_id}/activities/{activity_id}")
 def delete_activity(client_id: int, activity_id: int, db: Session = Depends(get_db)):
+    """Delete one of a client's activities."""
     activity = db.get(ClientActivity, activity_id)
     if activity is None or activity.client_id != client_id:
         raise HTTPException(status_code=404, detail="Activity not found")

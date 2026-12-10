@@ -35,6 +35,7 @@ class ArchitecturalVisualizationRequest(BaseModel):
 
 
 def _accepted(generation_id: str, message: str) -> JSONResponse:
+    """The 202 answer for generation ``generation_id`` running in the background, with ``message`` and its WebSocket URL."""
     return JSONResponse(
         status_code=202,  # Accepted - processing in background
         content={

@@ -34,6 +34,7 @@ export const usePunchListStore = defineStore('punchList', {
   }),
 
   getters: {
+    /** The items that match the status, room and search filters. */
     filteredItems(state): PunchItem[] {
       const q = state.searchQuery.trim().toLowerCase()
       return state.items.filter(i =>
@@ -53,6 +54,7 @@ export const usePunchListStore = defineStore('punchList', {
   },
 
   actions: {
+    /** Forget the loaded project's punch list. */
     clear() {
       this.projectId = null
       this.summary = null
@@ -61,6 +63,7 @@ export const usePunchListStore = defineStore('punchList', {
       this.filterRoom = null
     },
 
+    /** Load project `projectId`'s punch list (a different project clears the room filter). */
     async load(projectId: number) {
       if (this.projectId !== projectId) this.filterRoom = null
       this.projectId = projectId
@@ -83,10 +86,12 @@ export const usePunchListStore = defineStore('punchList', {
       }
     },
 
+    /** Load the same project again. */
     async reload() {
       if (this.projectId) await this.load(this.projectId)
     },
 
+    /** Create a punch item, or update `itemId`. */
     async save(fields: Partial<PunchItemFields>, itemId?: number) {
       if (!this.projectId) return
       if (itemId) await apiClient.patch(`/projects/${this.projectId}/punch-items/${itemId}`, fields)
@@ -94,10 +99,12 @@ export const usePunchListStore = defineStore('punchList', {
       await this.reload()
     },
 
+    /** Set item `itemId`'s status. */
     async setStatus(itemId: number, status: PunchStatus) {
       await this.save({ status }, itemId)
     },
 
+    /** Delete item `itemId`. */
     async remove(itemId: number) {
       if (!this.projectId) return
       await apiClient.delete(`/projects/${this.projectId}/punch-items/${itemId}`)

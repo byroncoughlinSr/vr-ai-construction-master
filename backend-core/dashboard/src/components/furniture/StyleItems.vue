@@ -67,28 +67,34 @@ const props = withDefaults(defineProps<{
 }>(), { title: 'Items' })
 const emit = defineEmits<{ 'update:modelValue': [items: StyleItem[]] }>()
 
+/** `t` with a capital first letter. */
 const label = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 const modelOptions = computed(() =>
   props.models.filter(m => m.status === 'ready').map(m => ({ label: m.name, value: m.id }))
 )
+/** The name of model `id`, or '' for none. */
 const modelName = (id: number | null) => (id == null ? '' : props.models.find(m => m.id === id)?.name ?? `Model ${id}`)
 const taken = computed(() => new Set(props.modelValue.map(i => i.type)))
 const unused = computed(() => props.choices.filter(t => !taken.value.has(t)))
-// A row's own type stays selectable; the others' are left out (one row per type).
+/** The piece types a row of type `own` may switch to: its own and those no other row has (one row per type). */
 const typeOptions = (own: string) =>
   props.choices.filter(t => t === own || !taken.value.has(t)).map(t => ({ label: label(t), value: t }))
 
+/** A count from the input, 1–MAX_COUNT. */
 const clampCount = (v: string | number | null) => {
   const n = Math.round(Number(v))
   return Number.isFinite(n) ? Math.min(MAX_COUNT, Math.max(1, n)) : 1
 }
 
+/** Change row `i` by `patch`. */
 function change(i: number, patch: Partial<StyleItem>) {
   emit('update:modelValue', props.modelValue.map((item, k) => (k === i ? { ...item, ...patch } : item)))
 }
+/** Add a row for piece `type`. */
 function add(type: string) {
   emit('update:modelValue', [...props.modelValue, { type, model_id: null, count: 1 }])
 }
+/** Remove row `i`. */
 function remove(i: number) {
   emit('update:modelValue', props.modelValue.filter((_, k) => k !== i))
 }

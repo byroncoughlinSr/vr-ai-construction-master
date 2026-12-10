@@ -28,6 +28,7 @@ RAIL_COLOR = "#3b2e27"
 
 
 def is_stair_room(name: Any) -> bool:
+    """Whether room ``name`` is a stairway."""
     return any(k in str(name or "").lower() for k in STAIR_KEYWORDS)
 
 
@@ -53,6 +54,7 @@ def plan_stairs(rect: dict, rise: float, doors: list[dict], openings: list[dict]
 
     # Against the long wall with the fewer openings in it.
     def cut(line: float) -> float:
+        """How much of the side wall at ``line`` openings take up along the flight."""
         return sum(o["hi"] - o["lo"] for o in openings
                    if o["axis"] == along and abs(o["line"] - line) < 1e-3 and o["hi"] > a0 and o["lo"] < a1)
 
@@ -70,6 +72,7 @@ def plan_stairs(rect: dict, rise: float, doors: list[dict], openings: list[dict]
 
 
 def _box_world(m: PlantMesh, color: str, x0, x1, y0, y1, z0, z1):
+    """Add a box ``x0``–``x1`` × ``y0``–``y1`` × ``z0``–``z1`` in ``color`` to ``m``."""
     from .vr_furniture import box
 
     box(m, color, x0, x1, y0, y1, z0, z1)
@@ -102,6 +105,7 @@ def stair_mesh(st: dict) -> tuple[PlantMesh, tuple[float, float]]:
     foot, head = ramp["foot"], ramp["head"]
 
     def pt(a: float, y: float) -> tuple[float, float, float]:
+        """The point at ``a`` along the flight, height ``y``, on the handrail's side."""
         return (a - cx, y, edge + inset - cz) if along == "x" else (edge + inset - cx, y, a - cz)
 
     tube(m, RAIL_COLOR, pt(foot, RAIL_H), pt(head, rise + RAIL_H), 0.025, 0.025, 6)
@@ -123,6 +127,7 @@ def railing_mesh(st: dict) -> tuple[PlantMesh, tuple[float, float]]:
     m = PlantMesh()
 
     def pt(a: float, c: float, y: float) -> tuple[float, float, float]:
+        """The point ``a`` along and ``c`` across the stair opening, height ``y``, about the mesh centre."""
         return (a - cx, y, c - cz) if along == "x" else (c - cx, y, a - cz)
 
     foot_end = a_lo if ramp["foot"] < ramp["head"] else a_hi

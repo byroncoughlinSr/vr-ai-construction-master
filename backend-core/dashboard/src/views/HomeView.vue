@@ -260,8 +260,8 @@ import { useCrmStore, SENTIMENT_COLORS } from 'src/stores/crm'
 import { useAiCopilotStore } from 'src/stores/aiCopilot'
 import { useProjectData } from 'src/composables/useProjectData'
 import { inHeadset, useLoadToVr } from 'src/composables/useLoadToVr'
-import { apiClient } from 'src/services/api'
 import { errorMessage } from 'src/utils/errors'
+import { fileUrl } from 'src/utils/files'
 import {
   formatCompactCurrency, formatDate, formatIndex, formatPercent, formatRelativeDay, formatShortDate, initials, titleCase
 } from 'src/utils/format'
@@ -283,6 +283,7 @@ const headset = inHeadset()
 const editOpen = ref(false)
 const loadError = ref<string | null>(null)
 
+/** Load project `projectId`'s overview and schedule. */
 const load = async (projectId: number) => {
   loadError.value = null
   try {
@@ -292,6 +293,7 @@ const load = async (projectId: number) => {
   }
 }
 const { project } = useProjectData(load, () => schedule.clear())
+/** Load the selected project again. */
 const reload = () => projects.currentProjectId && load(projects.currentProjectId)
 
 const overview = computed(() => projects.overview)
@@ -299,14 +301,7 @@ const budget = computed(() => overview.value?.budget ?? null)
 const plan = computed(() => overview.value?.floor_plan ?? null)
 const clients = computed(() => crm.clientsForProject(projects.currentProjectId))
 
-// Images are served by the backend outside /api/v1.
-const planImage = computed(() => {
-  const url = plan.value?.image_url
-  if (!url) return null
-  if (/^https?:/.test(url)) return url
-  const base = String(apiClient.client.defaults?.baseURL ?? '').replace(/\/api\/v1\/?$/, '')
-  return `${base}${url.startsWith('/') ? '' : '/'}${url}`
-})
+const planImage = computed(() => (plan.value?.image_url ? fileUrl(plan.value.image_url) : null))
 
 const scheduleCaption = computed(() => {
   const s = overview.value?.schedule
@@ -316,6 +311,7 @@ const scheduleCaption = computed(() => {
   return s.baselined ? `${phase} · finish ${formatShortDate(s.planned_finish)}` : `${phase} · not baselined`
 })
 
+/** Ask the copilot for a briefing on the project. */
 const briefMe = () => {
   copilot.setOpen(true)
   copilot.ask('Brief me on this project: where it stands on schedule and cost, what needs attention, and what I should do next.', {

@@ -77,10 +77,14 @@ const emit = defineEmits<{
 const dragging = ref<number | null>(null)
 const dragOver = ref<LeadStage | null>(null)
 
+/** The clients in `stage`. */
 const byStage = (stage: LeadStage) => props.clients.filter(c => c.stage === stage)
+/** The total deal value of the clients in `stage`. */
 const stageValue = (stage: LeadStage) => byStage(stage).reduce((sum, c) => sum + (c.deal_value || 0), 0)
+/** Whether `iso` is today. */
 const isToday = (iso: string) => formatRelativeDay(iso) === 'today'
 
+/** Move the client being dragged to `stage` (emits `move`). */
 const drop = (stage: LeadStage) => {
   const clientId = dragging.value
   dragging.value = dragOver.value = null

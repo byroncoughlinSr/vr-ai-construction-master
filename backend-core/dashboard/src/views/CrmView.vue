@@ -231,6 +231,7 @@ const columns = [
   { name: 'actions', label: '', field: 'id', align: 'right' as const }
 ]
 
+/** Open client `clientId` in the drawer. */
 const openClient = async (clientId: number) => {
   try {
     await crm.open(clientId)
@@ -240,11 +241,13 @@ const openClient = async (clientId: number) => {
   }
 }
 
+/** Open the client form on `client`, or empty for a new one. */
 const openForm = (client: Client | null) => {
   editing.value = client
   formOpen.value = true
 }
 
+/** Open the email drafter for client `clientId` with `purpose`. */
 const compose = async (clientId?: number, purpose: EmailPurpose = 'follow_up') => {
   if (!clientId) return
   if (crm.selected?.id !== clientId) await crm.open(clientId)
@@ -252,6 +255,7 @@ const compose = async (clientId?: number, purpose: EmailPurpose = 'follow_up') =
   emailOpen.value = true
 }
 
+/** Move a client to another stage (dragged on the board). */
 const onMove = async ({ clientId, stage }: { clientId: number; stage: LeadStage }) => {
   try {
     const client = await crm.moveStage(clientId, stage)
@@ -265,7 +269,7 @@ watch(detailOpen, open => {
   if (!open && !emailOpen.value && !formOpen.value) crm.close()
 })
 
-// ?client=ID opens a client; &draft=purpose opens the email drafter (copilot, bell).
+/** Follow the page's query: `?client=ID` opens a client, `&draft=purpose` the email drafter (from the copilot or the bell). */
 const followQuery = async () => {
   const id = Number(route.query.client)
   if (!id) return

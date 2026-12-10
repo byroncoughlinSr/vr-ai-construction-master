@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from .vr_exterior import NAMED_COLORS, color_hex
+from .style_names import find_style
 from .vr_plants import PlantMesh
 
 SIDES = ("front", "back", "left", "right")
@@ -46,6 +47,7 @@ _DARK = ("dark", "deep")
 
 
 def _mix(hex_color: str, toward: str, t: float) -> str:
+    """``hex_color`` moved ``t`` (0–1) of the way toward ``toward``."""
     a, b = hex_color.lstrip("#"), toward.lstrip("#")
     parts = [round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (0, 2, 4)]
     return "#" + "".join(f"{p:02x}" for p in parts)
@@ -121,17 +123,24 @@ def apply_paint(rooms: list, change: Any) -> tuple[list, list[str]]:
 
 
 def with_style_paint(rooms: list, furniture: Any, room_styles: list[dict] | None) -> list:
-    """``rooms`` with the paint of the saved room style each one is drawn in
-    (``furniture["styles"]``, room_style_service): a room's own paint wins, field by
-    field, and the style fills the rest."""
+    """Rooms with the paint of the saved style each one is drawn in.
+
+    Args:
+        rooms: The plan's rooms.
+        furniture: The plan's furniture, whose ``styles`` names each room's style.
+        room_styles: ``room_style_service.ready_styles``.
+
+    Returns:
+        Copies of ``rooms`` in which the style fills each paint field the room has none
+        of its own for.
+    """
     styles_of = (furniture or {}).get("styles") if isinstance(furniture, dict) else None
     if not styles_of or not room_styles:
         return list(rooms or [])
-    wanted = {" ".join(str(k).lower().split()): " ".join(str(v).lower().split()) for k, v in styles_of.items()}
-    by_name = {" ".join(str(s["name"]).lower().split()): s for s in room_styles}
+    wanted = {" ".join(str(k).lower().split()): v for k, v in styles_of.items()}
     out = []
     for room in rooms or []:
-        style = by_name.get(wanted.get(" ".join(str(room.get("name", "")).lower().split()), "")) \
+        style = find_style(room_styles, wanted.get(" ".join(str(room.get("name", "")).lower().split()), "")) \
             if isinstance(room, dict) else None
         if not style:
             out.append(room)
@@ -169,6 +178,7 @@ def _side_of(wall: dict, b: dict) -> str | None:
 
 
 def _wall_quad(m: PlantMesh, color: str, wall: dict, b: dict, side: str | None, wt: float, c: tuple[float, float]):
+    """Add the paint for room wall ``wall`` (on ``side`` of bounds ``b``, ``wt`` in from it, about centre ``c``) to ``m``, clipped inside the corners."""
     s, e = wall["start"], wall["end"]
     ax, az, bx, bz = s["x"], s["z"], e["x"], e["z"]
     if side in ("front", "back"):  # inside the corners the side walls fill

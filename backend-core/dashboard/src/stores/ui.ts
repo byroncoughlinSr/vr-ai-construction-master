@@ -10,6 +10,7 @@ export const useUiStore = defineStore('ui', {
   }),
 
   actions: {
+    /** Open the new-project dialog, for CRM client `clientId` when given. */
     openNewProject(clientId: number | null = null) {
       this.newProjectClientId = clientId
       this.newProjectOpen = true

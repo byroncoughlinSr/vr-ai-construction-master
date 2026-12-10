@@ -38,6 +38,7 @@ class LaborResource(Base):
     assignments = relationship("LaborAssignment", back_populates="labor_resource", cascade="all, delete-orphan")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<LaborResource(id={self.id}, name='{self.name}', role='{self.role}')>"
 
 
@@ -80,6 +81,7 @@ class Equipment(Base):
     assignments = relationship("EquipmentAssignment", back_populates="equipment", cascade="all, delete-orphan")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Equipment(id={self.id}, name='{self.name}', type='{self.equipment_type}', status='{self.status}')>"
 
 
@@ -116,6 +118,7 @@ class LaborAssignment(Base):
     project = relationship("Project", back_populates="labor_assignments")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<LaborAssignment(id={self.id}, labor={self.labor_resource_id}, task={self.task_id}, hours={self.assigned_hours})>"
 
 
@@ -152,4 +155,5 @@ class EquipmentAssignment(Base):
     project = relationship("Project", back_populates="equipment_assignments")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<EquipmentAssignment(id={self.id}, equipment={self.equipment_id}, task={self.task_id})>"

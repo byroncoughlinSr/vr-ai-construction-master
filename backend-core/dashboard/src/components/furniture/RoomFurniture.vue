@@ -12,14 +12,9 @@
     <div v-if="error" class="text-negative q-mb-sm">{{ error }}</div>
 
     <template v-if="room && draft">
-      <!-- A saved style: picking one adds its items that the room lacks (on Save) -->
       <div class="row q-col-gutter-sm q-mb-sm">
         <q-select
-          v-if="room.kind === 'kitchen'" v-model="draft.kitchen_style" :options="kitchenStyles" label="Kitchen style"
-          outlined dense clearable class="col-12 col-sm-6" hint="Its items are added when you save"
-        />
-        <q-select
-          v-else v-model="draft.style" :options="roomStyleOptions" label="Room style" outlined dense clearable
+          v-model="draft.style" :options="roomStyleOptions" label="Room style" outlined dense clearable
           emit-value map-options class="col-12 col-sm-6" hint="Its items are added when you save"
         />
       </div>
@@ -87,19 +82,21 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { apiClient } from 'src/services/api'
+import { errorMessage } from 'src/utils/errors'
 
-// A piece of a room's furniture (vr_furniture items); fields this editor doesn't show
-// (x, z, rotation, place, seats…) are kept as they are.
+/**
+ * A piece of a room's furniture (vr_furniture items); fields this editor doesn't show
+ * (x, z, rotation, place, seats…) are kept as they are.
+ */
 export interface FurnitureItem {
   type: string
   name?: string
   count?: number
   color?: string
   model_id?: number
-  style?: string
   [key: string]: unknown
 }
-// A room as GET /projects/{id}/furniture returns it (floor_plan_service.room_furniture).
+/** A room as GET /projects/{id}/furniture returns it (floor_plan_service.room_furniture). */
 export interface RoomFurnitureRoom {
   name: string
   kind: string
@@ -107,9 +104,8 @@ export interface RoomFurnitureRoom {
   items: FurnitureItem[]
   auto: boolean
   style: string | null
-  kitchen_style: string | null
 }
-interface Draft { items: FurnitureItem[]; style: string | null; kitchen_style: string | null }
+interface Draft { items: FurnitureItem[]; style: string | null }
 
 const props = defineProps<{ projectId: number; version?: number; refresh?: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -117,7 +113,6 @@ const emit = defineEmits<{ changed: [] }>()
 const rooms = ref<RoomFurnitureRoom[]>([])
 const pieceTypes = ref<string[]>([])
 const roomStyles = ref<{ name: string; room_type: string }[]>([])
-const kitchenStyles = ref<string[]>([])
 const models = ref<{ id: number; name: string; status: string }[]>([])
 const roomName = ref<string | null>(null)
 const draft = ref<Draft | null>(null)
@@ -125,6 +120,7 @@ const busy = ref(false)
 const error = ref('')
 const addFilter = ref('')
 
+/** `t` with a capital first letter. */
 const label = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 const room = computed(() => rooms.value.find(r => r.name === roomName.value) ?? null)
 const roomOptions = computed(() => rooms.value.map(r => ({
@@ -135,36 +131,36 @@ const addOptions = computed(() => {
   const f = addFilter.value.toLowerCase()
   return typeOptions.value.filter(o => !f || o.value.includes(f))
 })
-// Styles made for this kind of room first.
+/** The style room type for each kind of room (room_style_service.ROOM_KINDS): its styles are listed first. */
 const ROOM_TYPE_OF: Record<string, string> = {
-  living: 'living', media: 'living', sunroom: 'living', dining: 'dining', primary: 'bedroom', bedroom: 'bedroom',
-  kids: 'bedroom', office: 'office', bathroom: 'bathroom', powder: 'bathroom'
+  kitchen: 'kitchen', living: 'living', media: 'living', sunroom: 'living', dining: 'dining', primary: 'bedroom',
+  bedroom: 'bedroom', kids: 'bedroom', office: 'office', bathroom: 'bathroom', powder: 'bathroom'
 }
 const roomStyleOptions = computed(() => {
   const want = ROOM_TYPE_OF[room.value?.kind ?? ''] ?? ''
   const name = room.value?.name.toLowerCase() ?? ''
+  /** Whether a style of room type `t` suits the room. */
   const fits = (t: string) => t === want || (t === 'family' && name.includes('family'))
   return [...roomStyles.value].sort((a, b) => Number(fits(b.room_type)) - Number(fits(a.room_type)))
     .map(s => ({ label: `${s.name} (${s.room_type})`, value: s.name }))
 })
 const modelOptions = computed(() => models.value.filter(m => m.status === 'ready').map(m => ({ label: m.name, value: m.id })))
+/** The name of furniture model `id`, or '' for none. */
 const modelName = (id?: number | null) => (id == null ? '' : models.value.find(m => m.id === id)?.name ?? `Model ${id}`)
 
+/** A copy of room `r`'s items and style, to compare the draft with. */
 const snapshot = (r: RoomFurnitureRoom): Draft =>
-  JSON.parse(JSON.stringify({ items: r.items, style: r.style, kitchen_style: r.kitchen_style }))
+  JSON.parse(JSON.stringify({ items: r.items, style: r.style }))
 const dirty = computed(() => !!room.value && !!draft.value &&
   JSON.stringify(draft.value) !== JSON.stringify(snapshot(room.value)))
 
+/** A piece count from the input, 1–12. */
 const clampCount = (v: string | number | null) => {
   const n = Math.round(Number(v))
   return Number.isFinite(n) ? Math.min(12, Math.max(1, n)) : 1
 }
-const errorMessage = (err: unknown, fallback: string) => {
-  const e = err as { response?: { data?: { detail?: unknown } }; message?: string }
-  const detail = e.response?.data?.detail
-  return typeof detail === 'string' ? detail : e.message || fallback
-}
 
+/** Start editing the chosen room from what is saved. */
 function startDraft() {
   draft.value = room.value ? snapshot(room.value) : null
 }
@@ -177,18 +173,22 @@ function patch(i: number, change: Partial<FurnitureItem>) {
   if (item.count === 1) delete item.count
   draft.value.items = draft.value.items.map((it, k) => (k === i ? item : it))
 }
+/** Add a piece of [type] to the room. */
 function addItem(type: string | null) {
   if (!draft.value || !type) return
   draft.value.items = [...draft.value.items, { type }]
   addFilter.value = ''
 }
+/** Take item [i] out of the room. */
 function removeItem(i: number) {
   if (draft.value) draft.value.items = draft.value.items.filter((_, k) => k !== i)
 }
+/** Filter the add-a-piece list by what is typed. */
 function filterAdd(text: string, update: (fn: () => void) => void) {
   update(() => { addFilter.value = text.toLowerCase() })
 }
 
+/** Load the house's rooms, piece types, styles and the photo models. */
 async function load() {
   error.value = ''
   try {
@@ -199,7 +199,6 @@ async function load() {
     rooms.value = data.rooms ?? []
     pieceTypes.value = data.piece_types ?? []
     roomStyles.value = data.room_styles ?? []
-    kitchenStyles.value = data.kitchen_styles ?? []
     models.value = lib.data?.models ?? []
     if (!rooms.value.some(r => r.name === roomName.value)) roomName.value = rooms.value[0]?.name ?? null
     startDraft()
@@ -209,6 +208,7 @@ async function load() {
   }
 }
 
+/** PUT [body] for the chosen room, then show what the server saved. */
 async function send(body: Record<string, unknown>) {
   busy.value = true
   error.value = ''
@@ -224,22 +224,23 @@ async function send(body: Record<string, unknown>) {
   }
 }
 
+/** Save the chosen room's pieces and, when it changed, its style. */
 async function save() {
   if (!room.value || !draft.value) return
   const body: Record<string, unknown> = { room: room.value.name, items: draft.value.items }
   // Only what changed, so a style already on the room doesn't add its items back.
   if ((draft.value.style ?? null) !== room.value.style) body.style = draft.value.style ?? ''
-  if ((draft.value.kitchen_style ?? null) !== room.value.kitchen_style) body.kitchen_style = draft.value.kitchen_style ?? ''
   await send(body)
 }
 
+/** Give the chosen room back to automatic furnishing. */
 async function reset() {
   if (room.value) await send({ room: room.value.name, reset: true })
 }
 
 watch(roomName, startDraft)
 watch(() => [props.projectId, props.version, props.refresh], load, { immediate: true })
-defineExpose({ load, save, reset, patch, addItem, removeItem, draft, roomName, rooms, dirty })
+defineExpose({ load, save, reset, patch, addItem, removeItem, draft, roomName, rooms, dirty, roomStyleOptions })
 </script>
 
 <style scoped>

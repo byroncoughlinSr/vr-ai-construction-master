@@ -54,7 +54,6 @@ async def check_ai_services_health() -> Dict[str, Any]:
     # Check Ollama (if configured)
     try:
         import httpx
-        import asyncio
 
         async with httpx.AsyncClient(timeout=5.0) as client:
             # Try to connect to Ollama API

@@ -29,18 +29,17 @@ export const useScheduleStore = defineStore('schedule', {
   getters: {
     phases: (state): SchedulePhase[] => state.schedule?.phases ?? [],
     tasks: (state): Array<ScheduleTask & { phase_name: string }> =>
-      (state.schedule?.phases ?? []).flatMap(p => p.tasks.map(t => ({ ...t, phase_name: p.name }))),
-    openTasks(): Array<ScheduleTask & { phase_name: string }> {
-      return this.tasks.filter(t => t.status !== 'completed' && t.status !== 'cancelled')
-    }
+      (state.schedule?.phases ?? []).flatMap(p => p.tasks.map(t => ({ ...t, phase_name: p.name })))
   },
 
   actions: {
+    /** Forget the loaded project's schedule. */
     clear() {
       this.projectId = null
       this.schedule = null
     },
 
+    /** Load project `projectId`'s schedule. */
     async load(projectId: number) {
       this.projectId = projectId
       this.loading = true
@@ -56,10 +55,12 @@ export const useScheduleStore = defineStore('schedule', {
       }
     },
 
+    /** Load the same project again. */
     async reload() {
       if (this.projectId) await this.load(this.projectId)
     },
 
+    /** Set the planned dates from `startDate`. */
     async baseline(startDate: string) {
       if (!this.projectId) return
       this.schedule = await apiClient.post<Schedule>(`/projects/${this.projectId}/schedule/baseline`, {
@@ -67,6 +68,7 @@ export const useScheduleStore = defineStore('schedule', {
       })
     },
 
+    /** The construction templates the project can use. */
     async loadTemplates(): Promise<ConstructionTemplate[]> {
       if (!this.projectId) return []
       const data = await apiClient.get<{ templates: ConstructionTemplate[] }>(`/projects/${this.projectId}/construction-templates`)
@@ -82,18 +84,15 @@ export const useScheduleStore = defineStore('schedule', {
       })
     },
 
+    /** Add a phase after the last one. */
     async addPhase(name: string, budgetedCost = 0) {
       if (!this.projectId) return
       await apiClient.post(`/projects/${this.projectId}/phases`, { name, budgeted_cost: budgetedCost })
       await this.reload()
     },
 
-    async updatePhase(phaseId: number, fields: Partial<{ name: string; budgeted_cost: number; planned_start_date: string; planned_end_date: string }>) {
-      if (!this.projectId) return
-      await apiClient.patch(`/projects/${this.projectId}/phases/${phaseId}`, fields)
-      await this.reload()
-    },
 
+    /** Add a task to phase `phaseId`. Returns it. */
     async addTask(phaseId: number, fields: TaskFields & { name: string }) {
       if (!this.projectId) return
       const task = await apiClient.post<ScheduleTask>(`/projects/${this.projectId}/phases/${phaseId}/tasks`, fields)
@@ -101,12 +100,14 @@ export const useScheduleStore = defineStore('schedule', {
       return task
     },
 
+    /** Update task `taskId`. */
     async updateTask(taskId: number, fields: TaskFields) {
       if (!this.projectId) return
       await apiClient.patch(`/projects/${this.projectId}/tasks/${taskId}`, fields)
       await this.reload()
     },
 
+    /** Delete task `taskId`. */
     async deleteTask(taskId: number) {
       if (!this.projectId) return
       await apiClient.delete(`/projects/${this.projectId}/tasks/${taskId}`)

@@ -56,8 +56,10 @@ const saving = ref(false)
 const error = ref<string | null>(null)
 const form = reactive({ name: '', address: '', status: 'planning', budget: null as number | null, start: '', finish: '', description: '' })
 
+/** An ISO date-time's date part, or ''. */
 const day = (value: string | null | undefined) => (value ? value.slice(0, 10) : '')
 
+/** Fill the form from the project. */
 const fill = () => {
   error.value = null
   const raw = projects.raw[props.projectId]
@@ -73,6 +75,7 @@ const fill = () => {
   })
 }
 
+/** Save the project's details. */
 const save = async () => {
   saving.value = true
   error.value = null
@@ -96,6 +99,7 @@ const save = async () => {
   }
 }
 
+/** Delete the project after confirming (archived, or completely). */
 const remove = () => {
   const name = projects.raw[props.projectId]?.name ?? 'this project'
   $q.dialog({

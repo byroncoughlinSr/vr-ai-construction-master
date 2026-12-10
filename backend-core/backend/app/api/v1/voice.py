@@ -1,3 +1,4 @@
+import importlib.util
 from fastapi import APIRouter, UploadFile, File, HTTPException, Form
 from fastapi.concurrency import run_in_threadpool
 from typing import Optional
@@ -23,6 +24,7 @@ def get_whisper_model():
 
 
 def _load_whisper_model_locked():
+    """Load the faster-whisper model once (the caller holds the lock). Returns it; raises when it can't load."""
     global WHISPER_MODEL
     if WHISPER_MODEL is None:
         try:
@@ -104,6 +106,7 @@ async def transcribe_audio(
         # Whisper is CPU-bound for seconds (and segments decode lazily as they are
         # iterated), so all of it runs in a worker thread, not on the event loop.
         def transcribe_sync():
+            """Transcribe the recording. Returns its segments and Whisper's info."""
             whisper_model = get_whisper_model()
             segments, info = whisper_model.transcribe(temp_path, beam_size=5)
             collected = [
@@ -157,7 +160,7 @@ async def transcribe_audio(
         if temp_path and os.path.exists(temp_path):
             try:
                 os.unlink(temp_path)
-                logger.info(f"🗑️  Cleaned up temp file")
+                logger.info("🗑️  Cleaned up temp file")
             except Exception as e:
                 logger.warning(f"⚠️ Failed to delete temp file: {e}")
 
@@ -232,8 +235,8 @@ async def generate_image_from_prompt(text: str, project_id: Optional[int] = None
 
         logger.info(f"🎨 Enhanced prompt: '{enhanced_prompt}'")
 
-        # Progress callback function
         async def progress_callback(progress_data):
+            """Send ``progress_data`` to the generation's clients."""
             await send_image_progress_update(generation_id, progress_data)
 
         # Generate image with progress tracking
@@ -431,14 +434,8 @@ async def get_status():
         await run_in_threadpool(get_whisper_model)
         logger.info("✅ Whisper model is available")
         
-        # Check if AI Image Service is available
-        ai_image_available = False
-        try:
-            from app.services import get_image_service  # noqa: F401 — import check only
-            ai_image_available = True
-        except Exception as e:
-            logger.warning(f"⚠️  AI Image Service not available: {e}")
-        
+        ai_image_available = importlib.util.find_spec("diffusers") is not None
+
         return {
             "service": "Voice Processing",
             "status": "healthy",

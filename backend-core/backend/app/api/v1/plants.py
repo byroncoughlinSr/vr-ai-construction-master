@@ -38,6 +38,7 @@ def make_router(kind: str) -> APIRouter:
     example = "'Coral rose'" if kind == "plant" else "'Grandma's armchair'"
 
     def _get(db: Session, model_id: int) -> PlantModel:
+        """Model ``model_id`` of this router's kind; 404 otherwise."""
         model = db.get(PlantModel, model_id)
         if model is None or (model.kind or "plant") != kind:
             raise HTTPException(status_code=404, detail=f"No such {kind} model")
@@ -72,6 +73,7 @@ def make_router(kind: str) -> APIRouter:
 
     @router.get("/models/{model_id}")
     def get_model(model_id: int, db: Session = Depends(get_db)):
+        """One model."""
         plant_model_service.list_models(db)  # marks a job cut off by a restart
         return plant_model_service.serialize(_get(db, model_id))
 
@@ -99,6 +101,7 @@ def make_router(kind: str) -> APIRouter:
         return plant_model_service.serialize(model)
 
     def _colors_job(model: PlantModel, action):
+        """Run ``action`` on ``model``'s colours: 409 while it is being made, the model's errors as 422."""
         if plant_model_service.is_running(model.id):
             raise HTTPException(status_code=409, detail="This model is being made; wait until it is ready")
         try:
@@ -138,6 +141,7 @@ def make_router(kind: str) -> APIRouter:
 
 
 def _require_provider():
+    """503 unless a 3D-model provider is ready."""
     status = plant_model_service.provider_status()
     if not status["provider_ready"]:
         raise HTTPException(status_code=503, detail=status["provider_problem"])

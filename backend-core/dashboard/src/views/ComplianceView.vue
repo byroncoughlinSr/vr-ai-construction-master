@@ -213,27 +213,34 @@ const saving = ref(false)
 
 const permitStatusOptions = PERMIT_STATUS_OPTIONS
 const inspectionStatusOptions = INSPECTION_STATUS_OPTIONS
+/** Permit `p`'s type and number (or its title). */
 const permitLabel = (p: Permit) => (p.permit_number ? `${p.permit_type} · ${p.permit_number}` : p.title)
 const permitOptions = computed(() => compliance.permits.map(p => ({ value: p.id, label: permitLabel(p) })))
 
+/** Whether `iso` is within 30 days. */
 const expiringSoon = (iso: string) => {
   const d = parseDate(iso)
   return !!d && d.getTime() - Date.now() < 30 * 86_400_000
 }
+/** The icon for an inspection `status`. */
 const inspectionIcon = (status: string) =>
   ({ passed: 'check_circle', failed: 'cancel', partial: 'error', cancelled: 'block', not_scheduled: 'event_busy' } as Record<string, string>)[status] ?? 'event'
 
+/** Show a failed call's message (or `fallback`). */
 const fail = (err: unknown, fallback: string) => $q.notify({ type: 'negative', message: errorMessage(err, fallback) })
+/** Reload the overview after a change. */
 const afterChange = () => projects.fetchOverview()
 
 // --- permits
 const permitOpen = ref(false)
 const permitEditing = ref<Permit | null>(null)
+/** An empty permit form. */
 const blankPermit = () => ({
   permit_type: '', permit_number: '', jurisdiction: '', status: 'applied' as PermitStatus,
   application_date: '', issued_date: '', expiration_date: '', permit_fee: 0, contact_name: '', conditions: ''
 })
 const permit = reactive(blankPermit())
+/** Open the permit dialog on `p`, or empty for a new one. */
 const openPermit = (p: Permit | null) => {
   permitEditing.value = p
   Object.assign(permit, p
@@ -245,8 +252,10 @@ const openPermit = (p: Permit | null) => {
     : blankPermit())
   permitOpen.value = true
 }
+/** Create or update the permit from the form. */
 const savePermit = async () => {
   saving.value = true
+  /** `v` trimmed, or null when empty. */
   const text = (v: string) => v.trim() || null
   const fields: PermitFields = {
     permit_type: permit.permit_type.trim(), permit_number: text(permit.permit_number), jurisdiction: text(permit.jurisdiction),
@@ -264,6 +273,7 @@ const savePermit = async () => {
     saving.value = false
   }
 }
+/** Delete the permit being edited after confirming. */
 const removePermit = () => {
   const p = permitEditing.value
   if (!p) return
@@ -274,11 +284,13 @@ const removePermit = () => {
 // --- inspections
 const inspectionOpen = ref(false)
 const inspectionEditing = ref<Inspection | null>(null)
+/** An empty inspection form. */
 const blankInspection = () => ({
   inspection_type: '', date: '', time: '09:00', inspector_name: '', permit_id: null as number | null,
   status: 'scheduled' as InspectionStatus, result_details: '', critical_findings: '', followup_completed: false
 })
 const inspection = reactive(blankInspection())
+/** Open the inspection dialog on `i`, or empty for a new one. */
 const openInspection = (i: Inspection | null) => {
   inspectionEditing.value = i
   Object.assign(inspection, i
@@ -290,6 +302,7 @@ const openInspection = (i: Inspection | null) => {
     : blankInspection())
   inspectionOpen.value = true
 }
+/** Create or update the inspection from the form. */
 const saveInspection = async () => {
   saving.value = true
   const fields: Partial<InspectionFields> = {
@@ -317,13 +330,13 @@ const saveInspection = async () => {
     saving.value = false
   }
 }
-// A result can change the schedule: passing completes the inspection's task,
-// failing adds a correction task it waits on.
+/** Reload, and say what a result did to the schedule: passing completes the inspection's task, failing adds a correction task it waits on. */
 const afterResult = (result: Inspection | undefined) => {
   afterChange()
   if (result?.completed_task) $q.notify({ type: 'positive', message: 'Inspection passed: its schedule task is complete' })
   if (result?.correction_task) $q.notify({ type: 'warning', message: 'A correction task was added to the schedule' })
 }
+/** Record inspection `i` as passed, or as failed with the findings the user types. */
 const recordResult = (i: Inspection, status: 'passed' | 'failed') => {
   if (status === 'passed') {
     compliance.saveInspection({ status }, i.id).then(afterResult).catch(err => fail(err, 'Could not record the result'))
@@ -340,6 +353,7 @@ const recordResult = (i: Inspection, status: 'passed' | 'failed') => {
       .then(afterResult).catch(err => fail(err, 'Could not record the result'))
   })
 }
+/** Delete the inspection being edited after confirming. */
 const removeInspection = () => {
   const i = inspectionEditing.value
   if (!i) return

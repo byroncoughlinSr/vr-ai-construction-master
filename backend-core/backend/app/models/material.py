@@ -20,6 +20,7 @@ class MaterialCategory(Base):
     materials = relationship("Material", back_populates="category", cascade="all, delete-orphan")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<MaterialCategory(id={self.id}, name='{self.name}')>"
 
 
@@ -76,4 +77,5 @@ class Material(Base):
         return self.quantity_needed * self.unit_cost
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Material(id={self.id}, name='{self.name}', cost={self.unit_cost}/{self.unit})>"

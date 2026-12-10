@@ -243,7 +243,7 @@
 
             <div v-if="floorPlan?.image_url" class="q-mt-md">
               <div class="text-caption text-grey-7 q-mb-xs">Accepted rendering</div>
-              <img :src="imageSrc(floorPlan.image_url)" alt="Rendering of the house" class="rendering" />
+              <img :src="fileUrl(floorPlan.image_url)" alt="Rendering of the house" class="rendering" />
             </div>
 
             <!-- Describe a change: the AI revises the plan -->
@@ -484,6 +484,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { apiClient } from 'src/services/api'
+import { errorMessage } from 'src/utils/errors'
+import { fileUrl } from 'src/utils/files'
 import RoomFurniture from './furniture/RoomFurniture.vue'
 
 interface Point { x: number; y: number; z: number }
@@ -675,7 +677,7 @@ const extent = computed(() => {
   }
 })
 
-// Front of the house (lowest z, where the entry is) is drawn at the bottom.
+/** The SVG y of plan depth `z`: the street side (lowest z, where the entry is) is drawn at the bottom. */
 const svgY = (z: number) => extent.value.z1 - z
 
 const viewBox = computed(() => {
@@ -683,13 +685,13 @@ const viewBox = computed(() => {
   return `${e.x0 - MARGIN} ${-MARGIN} ${e.x1 - e.x0 + 2 * MARGIN} ${e.z1 - e.z0 + 2 * MARGIN}`
 })
 
-// rotation is the wall's direction in degrees: 0 = along x, 90 = along z, and the
-// faces of an angled bay window in between (same convention as the headset).
+/** The unit direction of opening `o` from its `rotation` (degrees: 0 along x, 90 along z, an angled bay in between, as on the headset). */
 const along = (o: Opening) => {
   const rad = (o.rotation * Math.PI) / 180
   return { dx: Math.cos(rad), dz: Math.sin(rad) }
 }
 
+/** A furniture piece's plan outline as SVG polygon points. */
 const outlinePoints = (piece: FurniturePiece) =>
   piece.outline.map(([x, z]) => `${x},${svgY(z)}`).join(' ')
 
@@ -708,9 +710,11 @@ const furnitureSummary = computed(() => {
     (fromPhotos ? `, ${fromPhotos} from photos` : '')
 })
 
+/** The SVG line of open wall `o`. */
 const wallLine = (o: OpenWall) => ({ x1: o.start.x, y1: svgY(o.start.z), x2: o.end.x, y2: svgY(o.end.z) })
 
 const baysToDraw = computed(() => rooms.value.filter(r => r.bay_window?.outline?.length))
+/** A bay window's outline as SVG polygon points. */
 const bayPoints = (room: PlanRoom) =>
   (room.bay_window?.outline ?? []).map(p => `${p.x},${svgY(p.z)}`).join(' ')
 
@@ -731,6 +735,7 @@ const paintBands = (room: PlanRoom) => {
     .filter((band): band is { side: Side; line: typeof band.line; color: string } => !!band.color)
 }
 
+/** The ends of opening `o` along its wall, as an SVG line. */
 const span = (o: Opening) => {
   const { dx, dz } = along(o)
   const h = o.width / 2
@@ -740,6 +745,7 @@ const span = (o: Opening) => {
   }
 }
 
+/** The two short jamb lines across the wall at each end of door `o`. */
 const jambs = (o: Opening) => {
   const { dx, dz } = along(o)
   const h = o.width / 2
@@ -752,15 +758,18 @@ const jambs = (o: Opening) => {
   })
 }
 
+/** `metres` in whole feet. */
 const feet = (metres: number) => Math.round(metres / 0.3048)
 
+/** A geometry colour (`{r, g, b}`, 0–1) as CSS `rgb()`. */
 const rgb = (c: ExteriorPart['color']) =>
   `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`
 
-// yaw turns the part's x axis toward +z; the plan is drawn with z flipped.
+/** The SVG transform of an exterior part: its centre, and its yaw (which turns x toward +z) negated, since z is drawn flipped. */
 const partTransform = (p: ExteriorPart) =>
   `translate(${p.center.x} ${svgY(p.center.z)}) rotate(${-p.yaw})`
 
+/** A key with underscores as spaces. */
 const words = (key: string) => key.replace(/_/g, ' ')
 
 const landscapeSummary = computed(() => {
@@ -783,21 +792,10 @@ const ROOM_COLORS: [string[], string][] = [
   [['garage'], '#EFEBE9']
 ]
 
+/** The fill colour for a room, by the kind its name suggests. */
 const roomColor = (name: string) => {
   const n = name.toLowerCase()
   return ROOM_COLORS.find(([keys]) => keys.some(k => n.includes(k)))?.[1] ?? '#FAFAFA'
-}
-
-// Images are served by the backend (/generated_images/...), not under /api/v1.
-const imageSrc = (path: string) => {
-  const base = String(apiClient.client.defaults?.baseURL ?? '')
-  return base.replace(/\/api\/v1\/?$/, '') + path
-}
-
-const errorMessage = (err: unknown, fallback: string) => {
-  const e = err as { response?: { data?: { detail?: unknown } }; message?: string }
-  const detail = e.response?.data?.detail
-  return typeof detail === 'string' ? detail : e.message || fallback
 }
 
 // A house of several storeys is drawn a floor at a time (rooms carry their "level").
@@ -805,13 +803,15 @@ const loaded = ref<any>(null)
 const level = ref(0)
 const levels = computed<number[]>(() => (loaded.value?.levels ?? []).map((l: { level: number }) => l.level))
 
+/** Draw `geometry`: the rooms, doors, windows, open walls and furniture of the floor being shown. */
 const showGeometry = (geometry: any) => {
   loaded.value = geometry
   if (!levels.value.includes(level.value)) level.value = 0
   const onLevel = (geometry?.rooms ?? []).filter((r: PlanRoom & { level?: number }) => r.bounds && (r.level ?? 0) === level.value)
   const ids = new Set(onLevel.map((r: { id: number }) => r.id))
+  /** Whether room `id` is on the floor being shown. */
   const here = (id: number) => ids.has(id)
-  // Older geometry doesn't say which rooms a door joins: it is on the only floor.
+  /** Whether opening `o` belongs to the floor shown (an opening that names no rooms is on the only floor). */
   const joins = (o: { rooms?: number[] }) => !o.rooms?.length || o.rooms.some(here)
   const ground = level.value === 0
   rooms.value = onLevel
@@ -847,6 +847,7 @@ const redraw = async () => {
   }
 }
 
+/** Load the project's geometry and, when it has one, its editable floor plan. */
 const load = async () => {
   if (!props.projectId) return
   furnitureRefresh.value++
@@ -875,10 +876,12 @@ const load = async () => {
 
 // --- Editing -------------------------------------------------------------
 
+/** A deep copy of `value` (plain JSON data). */
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+/** Open the editor on a copy of the current plan. */
 const startEditing = () => {
   if (!floorPlan.value?.layout) {
     saveError.value = 'This floor plan has no layout to edit; describe a change instead.'
@@ -893,6 +896,7 @@ const startEditing = () => {
   editing.value = true
 }
 
+/** Close the editor, dropping the draft. */
 const cancelEditing = () => {
   editing.value = false
   draft.value = null
@@ -906,6 +910,7 @@ const rectLayout = computed(() => Array.isArray(draft.value?.layout.rects))
 // Every part of every split, in drawing order, indented by depth.
 const partRows = computed(() => {
   const rows: { part: LayoutNode; axis: 'x' | 'z'; depth: number }[] = []
+  /** Add every part of split `node` to the rows, `depth` deep. */
   const walk = (node: LayoutNode, depth: number) => {
     if (!node.split || !node.parts) return
     for (const part of node.parts) {
@@ -917,6 +922,7 @@ const partRows = computed(() => {
   return rows
 })
 
+/** Whether room names `a` and `b` are the same (case and spaces ignored). */
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 // Room fields that hold other rooms' names (doorways, blocked doorways, open walls).
@@ -955,6 +961,7 @@ const PAINT_FIELDS = [
   { key: 'ceiling_color', label: 'Ceiling' }
 ] as const
 const UNPAINTED = '#f4f4f0'
+/** Room `room`'s wall or ceiling colour, or white when unpainted. */
 const paintValue = (room: PlanRoomSpec, key: 'wall_color' | 'ceiling_color') => room[key] ?? UNPAINTED
 
 /** Add, move or remove a room's accent wall. */
@@ -1012,6 +1019,7 @@ const removeRect = (rect: RectSpec) => {
 // The storeys a room can be on (the backend's MAX_LEVELS); the ground floor has no "level".
 const FLOORS = [0, 1, 2, 3].map(n => ({ label: n === 0 ? 'Ground floor' : `Floor ${n + 1}`, value: n }))
 
+/** Put rectangle `rect` on storey `n` (0, the ground floor, has no `level`). */
 const setFloor = (rect: RectSpec, n: number) => {
   if (n) rect.level = n
   else delete rect.level
@@ -1065,6 +1073,7 @@ const applyNewVersion = (data: any) => {
   emit('changed', data.floor_plan)
 }
 
+/** PUT `body` as a new floor-plan version. Returns whether it was saved. */
 const save = async (body: Record<string, unknown>) => {
   saving.value = true
   saveError.value = null
@@ -1080,11 +1089,13 @@ const save = async (body: Record<string, unknown>) => {
   }
 }
 
+/** Save the edited draft and close the editor. */
 const saveDraft = async () => {
   if (!draft.value) return
   if (await save({ ...clone(draft.value), note: 'Edited in the dashboard' })) cancelEditing()
 }
 
+/** Send the typed change to the planner and show the version it makes. */
 const refine = async () => {
   const text = instruction.value.trim()
   if (!text || saving.value) return
@@ -1105,6 +1116,7 @@ const refine = async () => {
 
 // --- History -------------------------------------------------------------
 
+/** Show or hide the version list, loading it the first time. */
 const toggleHistory = async () => {
   showHistory.value = !showHistory.value
   if (!showHistory.value || history.value.length) return
@@ -1116,6 +1128,7 @@ const toggleHistory = async () => {
   }
 }
 
+/** Save older version `version` as a new version. */
 const restore = (version: FloorPlan) =>
   save({
     name: version.name,
@@ -1126,8 +1139,7 @@ const restore = (version: FloorPlan) =>
 
 watch(() => props.projectId, load, { immediate: true })
 
-// The Design Studio reloads the plan after it was changed elsewhere (copilot)
-// and sends its suggested changes through the same refine as the text box.
+/** Apply a change described in `text` through the same refine as the text box (the Design Studio's suggestions). */
 const refineWith = (text: string) => {
   instruction.value = text
   return refine()

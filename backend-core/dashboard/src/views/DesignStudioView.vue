@@ -135,6 +135,7 @@ const suggestions = [
   { title: 'Furnish the house', icon: 'chair', text: 'Furnish every room.' }
 ]
 
+/** Apply a suggested change `text` to the floor plan. */
 const applySuggestion = async (text: string) => {
   busy.value = true
   try {
@@ -144,11 +145,12 @@ const applySuggestion = async (text: string) => {
   }
 }
 
+/** Show the house's new `name` in the project list. */
 const onRenamed = (name: string) => {
   if (projects.currentProjectId) projects.renameLocally(projects.currentProjectId, name)
 }
 
-// A new version of the house is often a change to the contract: offer to log it.
+/** After a typed or edited change to the house, offer to log it as a change order. */
 const onChanged = (plan: { version: number; change_note: string | null; change_type: string | null }) => {
   projects.fetchOverview()
   if (plan.change_type !== 'refined' && plan.change_type !== 'edited') return
@@ -164,6 +166,7 @@ const onChanged = (plan: { version: number; change_note: string | null; change_t
   })
 }
 
+/** Ask the cost and days of floor-plan change `plan` and log it as a change order. */
 const logChangeOrder = (plan: { version: number; change_note: string | null }) => {
   $q.dialog({
     title: 'Log a change order',

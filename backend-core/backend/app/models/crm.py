@@ -59,6 +59,7 @@ class Client(Base):
     )
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<Client(id={self.id}, name='{self.name}', stage='{self.stage}')>"
 
 
@@ -82,4 +83,5 @@ class ClientActivity(Base):
     client = relationship("Client", back_populates="activities")
 
     def __repr__(self):
+        """A short form for logs and debugging."""
         return f"<ClientActivity(id={self.id}, kind='{self.kind}', client={self.client_id})>"
